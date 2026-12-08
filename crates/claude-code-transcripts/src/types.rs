@@ -1313,6 +1313,7 @@ pub struct FileAttachmentContent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileData {
+    #[serde(default)]
     pub file_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
@@ -1905,6 +1906,7 @@ pub struct ArtifactCommentMonitorState {
     /// Unix milliseconds the state was written.
     pub written_at_ms: u64,
 
+    #[serde(default)]
     pub title: String,
 }
 
