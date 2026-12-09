@@ -1,19 +1,24 @@
 ---
 name: jstack
 disable-model-invocation: true
-description: Start a structured Claude-led implementation run for a user-approved goal. Use this skill only when the user explicitly invokes /jstack. It inventories the repository, selects the narrow profile and checks, splits only independent work into fresh agents, verifies every changed surface, and stops at live configuration, external writes, cost, or merge approval gates. It never calls Copilot or a Fusion model.
+description: Start a structured Claude-led implementation run for a user-approved goal. Use this skill only when the user explicitly invokes /jstack. It runs bounded Phase 0 planning and approval, selects the narrow profile and checks, splits only independent work into fresh agents, verifies every changed surface, and performs a fresh reviewer subagent flow. It stops at live configuration, external writes, cost, or merge approval gates. It never calls Copilot or a Fusion model.
 ---
 
 # jstack orchestration
 
 Run this flow for the user's stated goal. Do not broaden it to adjacent cleanup.
 
-## 1. Freeze the contract
+## 0. Phase 0: plan and approve
 
-- Restate the exact requested outcome internally.
-- Read `AGENTS.md`, `CLAUDE.md`, repository workflow docs and the relevant package instructions before editing.
-- Inspect branch, status, worktrees and recent changes. Never overwrite work from another session.
-- Mark each requirement as code, documentation, live configuration, paid model use, deletion, push or merge.
+Follow `phase0.md` in this folder. Write `contract.json`. Do not edit, branch, or
+start a subagent until the user approves it (gate G0). Sections 1-5 then run
+against the approved contract only.
+
+## 1. Re-read the frozen contract
+
+- Read the approved `contract.json` and use it as the source of truth.
+- Re-check the named repository instructions only if the contract's evidence changed.
+- Do not broaden or reinterpret a requirement after G0; return to Phase 0 instead.
 
 ## 2. Build the smallest execution graph
 
@@ -23,6 +28,7 @@ Run this flow for the user's stated goal. Do not broaden it to adjacent cleanup.
 - Keep dependent edits, migrations, shared config and final integration in one sequence.
 - Reuse existing scripts, libraries and helper tools before adding code.
 - Use Claude Code subagents for fresh research, implementation and review contexts.
+- Read parallel, total, and timeout bounds from `contract.limits`.
 - Never call Copilot, Fusion, a local paid router or an unspecified model from this skill.
 
 ## 3. Implement on an isolated branch
@@ -43,6 +49,8 @@ Run this flow for the user's stated goal. Do not broaden it to adjacent cleanup.
 
 ## 5. Review and hand off
 
+- Follow `review.md` for the risk score, fresh reviewer, bounded repair round, and
+  optional explicitly gated Codex cross-check. The cross-check is off by default.
 - Review the final diff against the original request, not the intermediate plan.
 - Remove temporary files and one-off scratch scripts when a durable helper already covers the task.
 - Separate completed work, verified work, unverified live steps and decisions still waiting for the user.

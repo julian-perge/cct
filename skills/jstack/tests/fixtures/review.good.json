@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "head_sha": "7b395bc",
+  "verdict": "approve",
+  "findings": [],
+  "contract_coverage": [
+    {"done_id": "D1", "state": "met"},
+    {"done_id": "D2", "state": "met"}
+  ],
+  "verification": {
+    "tests_reviewed": true,
+    "checks_run": ["python3 -m unittest discover skills/jstack/tests"]
+  },
+  "uncertain": []
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jstack/review-report",
+  "type": "object", "additionalProperties": false,
+  "required": ["version","head_sha","verdict","findings","contract_coverage","verification"],
+  "properties": {
+    "version": {"const": 1},
+    "head_sha": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+    "verdict": {"enum": ["approve","request_changes"]},
+    "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+      "required": ["id","axis","severity","file","line","text"],
+      "properties": {
+        "id": {"pattern": "^F[0-9]+$"},
+        "axis": {"enum": ["correctness","readability","architecture","security","performance"]},
+        "severity": {"enum": ["critical","required","optional","nit"]},
+        "file": {"type": "string"}, "line": {"type": "integer", "minimum": 1},
+        "text": {"type": "string"}, "fix": {"type": "string"},
+        "source": {"enum": ["claude","codex"], "default": "claude"}}}},
+    "contract_coverage": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+      "required": ["done_id","state"],
+      "properties": {"done_id":{"pattern":"^D[0-9]+$"},"state":{"enum":["met","unmet","unverified"]}}}},
+    "verification": {"type": "object", "additionalProperties": false,
+      "required": ["tests_reviewed","checks_run"],
+      "properties": {"tests_reviewed":{"type":"boolean"},"checks_run":{"type":"array","items":{"type":"string"}}}},
+    "uncertain": {"type": "array", "items": {"type": "string"}}
+  }
+}

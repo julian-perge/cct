@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "goal": "Unknown key",
+  "repo": {"path": "/repo","branch": "feature","default_branch": "main","clean": true},
+  "run_folder": ".jstack/run",
+  "requirements": [{"id":"R1","text":"Docs","class":"docs"}],
+  "done_means": [{"id":"D1","kind":"path","check":"README.md","expect":"exists","covers":["R1"]}],
+  "gates": [{"id":"G0","kind":"approval_contract","action":"Approve","state":"approved"}],
+  "limits": {"max_questions":4,"max_interview_calls":2,"max_parallel_subagents":3,"max_total_subagents":6,"subagent_timeout_s":900,"command_timeout_s":600},
+  "questions_asked": 0,
+  "assumptions": [],
+  "left_out": [],
+  "approval": {"state":"approved"},
+  "unexpected": true
+}

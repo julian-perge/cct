@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "goal": "Add the jstack planning and review flow.",
+  "repo": {
+    "path": "/repo/cct",
+    "branch": "feat/jstack-orchestrator",
+    "default_branch": "main",
+    "clean": true
+  },
+  "run_folder": ".jstack/run-1",
+  "requirements": [
+    {"id": "R1", "text": "Add Phase 0.", "class": "docs"},
+    {"id": "R2", "text": "Add model-free validation.", "class": "code"}
+  ],
+  "done_means": [
+    {"id": "D1", "kind": "path", "check": "skills/jstack/phase0.md", "expect": "exists", "covers": ["R1"]},
+    {"id": "D2", "kind": "command", "check": "python3 -m unittest discover skills/jstack/tests", "expect": "exit 0", "covers": ["R2"]}
+  ],
+  "gates": [
+    {"id": "G0", "kind": "approval_contract", "action": "Approve the frozen contract.", "state": "approved"},
+    {"id": "G1", "kind": "codex_crosscheck", "action": "Approve one read-only Codex cross-check.", "state": "pending"}
+  ],
+  "limits": {
+    "max_questions": 4,
+    "max_interview_calls": 2,
+    "max_parallel_subagents": 3,
+    "max_total_subagents": 6,
+    "subagent_timeout_s": 900,
+    "command_timeout_s": 600
+  },
+  "questions_asked": 0,
+  "assumptions": ["No Rust source changes are needed."],
+  "left_out": ["Pushing and merging."],
+  "approval": {"state": "approved", "at": "2026-12-09T13:00:00-05:00"}
+}

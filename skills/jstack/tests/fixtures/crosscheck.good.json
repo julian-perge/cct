@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "head_sha": "7b395bc",
+  "findings": [
+    {
+      "id": "F1",
+      "axis": "security",
+      "severity": "required",
+      "file": "skills/jstack/scripts/check_flow.py",
+      "line": 12,
+      "text": "Validate the cited boundary.",
+      "fix": "Add an explicit check."
+    }
+  ]
+}

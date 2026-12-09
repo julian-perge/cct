@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jstack/crosscheck-report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version","head_sha","findings"],
+  "properties": {
+    "version": {"const": 1},
+    "head_sha": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+    "findings": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id","axis","severity","file","line","text"],
+        "properties": {
+          "id": {"pattern": "^F[0-9]+$"},
+          "axis": {"enum": ["correctness","security"]},
+          "severity": {"enum": ["critical","required","optional","nit"]},
+          "file": {"type": "string"},
+          "line": {"type": "integer", "minimum": 1},
+          "text": {"type": "string"},
+          "fix": {"type": "string"},
+          "source": {"enum": ["claude","codex"], "default": "claude"}
+        }
+      }
+    }
+  }
+}

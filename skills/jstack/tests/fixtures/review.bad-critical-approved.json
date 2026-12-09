@@ -1,0 +1,1 @@
+{"version":1,"head_sha":"7b395bc","verdict":"approve","findings":[{"id":"F1","axis":"correctness","severity":"critical","file":"a.py","line":1,"text":"Broken","fix":"Fix it"}],"contract_coverage":[{"done_id":"D1","state":"met"}],"verification":{"tests_reviewed":true,"checks_run":[]}}
