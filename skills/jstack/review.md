@@ -51,8 +51,8 @@ contract; and the head SHA must equal the current head.
 
 The main session fixes critical and required findings. If another round is
 needed, start one new reviewer on the new head; it must be a fresh context.
-There are at most two review rounds. Unresolved critical findings after round
-two stop and are reported.
+There are at most two review rounds. Unresolved critical or required findings
+after round two stop and are reported.
 
 The per-run reviewer budget is at most two. It shares the approved contract
 limits with execution-graph subagents: at most three parallel and six total.
@@ -65,7 +65,7 @@ preconditions are required:
 1. the risk result is `risky: true`;
 2. the contract has a `codex_crosscheck` gate approved at G-X specifically;
 3. `command -v codex` succeeds; and
-4. the Claude review finished with no unresolved critical finding.
+4. the Claude review finished with no unresolved critical or required finding.
 
 Blanket approval of the contract is not approval for G-X. Ask once:
 
