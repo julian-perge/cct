@@ -68,6 +68,10 @@ cct extract sessions      # structured per-turn JSON dump for downstream tooling
 
 `report` and `extract` default to the current project (cwd + worktrees); pass `--all` for every project, `--from/--to` to window by date. See the [`cct` reference](crates/claude-code-transcripts-ingest/README.md#cct-report-usage) for the full flag list.
 
+## `/jstack` quick start
+
+To start, explicitly invoke `/jstack` with the goal you want to implement. Phase 0 turns that goal into a contract and stops at G0 for your approval before implementation starts. After approval, the run uses bounded verification with the smallest checks for each changed surface. A fresh-context reviewer then checks the final diff against the approved contract. The optional external cross-check is off by default and requires a separate approval.
+
 ## Skills
 
 Skills are investigation playbooks. They give Claude the schema, recipes, and methodology to answer specific classes of question. Mix and match — or write your own.
