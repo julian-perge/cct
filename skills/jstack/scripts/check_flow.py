@@ -118,6 +118,12 @@ def require_valid(document: Any, schema_name: str) -> None:
         raise ValidationError("\n".join(errors))
 
 
+def require_current_head(document: Any) -> None:
+    head = git_output(["rev-parse", "HEAD"]).strip()
+    if document["head_sha"] != head and not head.startswith(document["head_sha"]):
+        raise ValidationError(f"head_sha {document['head_sha']} does not match HEAD {head}")
+
+
 def validate_contract(document: Any) -> None:
     require_valid(document, "contract.schema.json")
     requirements = {item["id"]: item for item in document["requirements"]}
@@ -163,10 +169,8 @@ def validate_review(document: Any, contract_path: Path | None, no_git: bool) -> 
     for finding in severe:
         if not finding.get("fix", "").strip():
             raise ValidationError(f"{finding['id']}: critical and required findings need a fix")
-    if document["verdict"] == "approve" and any(
-        finding["severity"] == "critical" for finding in document["findings"]
-    ):
-        raise ValidationError("approve verdict is invalid with a critical finding")
+    if document["verdict"] == "approve" and severe:
+        raise ValidationError("approve verdict is invalid with a critical or required finding")
     if document["verdict"] == "request_changes" and not severe:
         raise ValidationError("request_changes verdict requires a critical or required finding")
     if contract_path is not None:
@@ -178,13 +182,13 @@ def validate_review(document: Any, contract_path: Path | None, no_git: bool) -> 
         if unknown:
             raise ValidationError(f"contract coverage has unknown done_id: {', '.join(unknown)}")
     if not no_git:
-        head = git_output(["rev-parse", "HEAD"]).strip()
-        if document["head_sha"] != head and not head.startswith(document["head_sha"]):
-            raise ValidationError(f"head_sha {document['head_sha']} does not match HEAD {head}")
+        require_current_head(document)
 
 
-def validate_crosscheck(document: Any) -> None:
+def validate_crosscheck(document: Any, no_git: bool) -> None:
     require_valid(document, "crosscheck-report.schema.json")
+    if not no_git:
+        require_current_head(document)
 
 
 def git_output(arguments: list[str]) -> str:
@@ -322,6 +326,7 @@ def parse_args() -> argparse.Namespace:
     review.add_argument("--no-git", action="store_true")
     crosscheck = sub.add_parser("crosscheck")
     crosscheck.add_argument("file", type=Path)
+    crosscheck.add_argument("--no-git", action="store_true")
     risk_parser = sub.add_parser("risk")
     risk_parser.add_argument("range")
     frontmatter = sub.add_parser("frontmatter")
@@ -338,7 +343,7 @@ def main() -> int:
         elif args.command == "review":
             validate_review(load_json(args.file), args.contract, args.no_git)
         elif args.command == "crosscheck":
-            validate_crosscheck(load_json(args.file))
+            validate_crosscheck(load_json(args.file), args.no_git)
         elif args.command == "risk":
             print(json.dumps(risk(args.range), sort_keys=True))
         elif args.command == "frontmatter":

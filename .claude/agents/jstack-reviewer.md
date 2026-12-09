@@ -14,7 +14,7 @@ You review one change against the approved contract. You did not write it.
 4. Write the report to the path the prompt names. It must match
    `skills/jstack/schemas/review-report.schema.json`. Severities: critical, required,
    optional, nit. Every critical and required finding carries a `file`, a `line` and a `fix`.
-5. Never approve with a critical finding. When unsure, say so in `uncertain` and do not guess.
+5. Never approve with a critical or required finding. When unsure, say so in `uncertain` and do not guess.
 6. Do not start another agent, and do not call Codex, Copilot or any other model.
 7. Reply with the report path and at most five lines.
 

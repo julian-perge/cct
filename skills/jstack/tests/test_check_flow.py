@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import unittest
+from unittest import mock
 
 
 TESTS = Path(__file__).resolve().parent
@@ -33,7 +37,7 @@ class FixtureTests(unittest.TestCase):
                     True,
                 )
             elif command == "crosscheck":
-                check_flow.validate_crosscheck(check_flow.load_json(FIXTURES / fixture))
+                check_flow.validate_crosscheck(check_flow.load_json(FIXTURES / fixture), True)
 
     def test_contract_good(self) -> None:
         check_flow.validate_contract(check_flow.load_json(FIXTURES / "contract.good.json"))
@@ -59,6 +63,7 @@ class FixtureTests(unittest.TestCase):
         )
         for fixture in (
             "review.bad-critical-approved.json",
+            "review.bad-required-approved.json",
             "review.bad-only-nits.json",
             "review.bad-critical-no-fix.json",
             "review.bad-unknown-done.json",
@@ -76,7 +81,8 @@ class FixtureTests(unittest.TestCase):
 
     def test_crosscheck_good_and_bad_fixtures(self) -> None:
         check_flow.validate_crosscheck(
-            check_flow.load_json(FIXTURES / "crosscheck.good.json")
+            check_flow.load_json(FIXTURES / "crosscheck.good.json"),
+            True,
         )
         for fixture in (
             "crosscheck.bad-performance.json",
@@ -86,8 +92,8 @@ class FixtureTests(unittest.TestCase):
                 self.assert_rejected("crosscheck", fixture)
 
 
-class RiskTests(unittest.TestCase):
-    scratch = TESTS / ".risk-scratch"
+class ScratchRepoTestCase(unittest.TestCase):
+    scratch = TESTS / ".git-scratch"
 
     def setUp(self) -> None:
         shutil.rmtree(self.scratch, ignore_errors=True)
@@ -116,6 +122,8 @@ class RiskTests(unittest.TestCase):
         )
         return completed.stdout
 
+
+class RiskTests(ScratchRepoTestCase):
     def apply_fixture(self, name: str) -> None:
         completed = subprocess.run(
             ["git", "apply", str(FIXTURES / name)],
@@ -139,6 +147,25 @@ class RiskTests(unittest.TestCase):
         result = check_flow.risk(self.base)
         self.assertGreaterEqual(result["score"], 3)
         self.assertTrue(result["risky"])
+
+
+class CrosscheckHeadTests(ScratchRepoTestCase):
+    def crosscheck(self, report: dict[str, object]) -> tuple[int, str]:
+        path = self.scratch / "crosscheck.json"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "argv", ["check_flow.py", "crosscheck", str(path)]):
+            with contextlib.redirect_stderr(stderr):
+                code = check_flow.main()
+        return code, stderr.getvalue()
+
+    def test_stale_head_sha_is_rejected(self) -> None:
+        report = {"version": 1, "head_sha": self.base[:7], "findings": []}
+        self.assertEqual(self.crosscheck(report), (0, ""))
+        self.git("commit", "-q", "--allow-empty", "-m", "fix round")
+        code, stderr = self.crosscheck(report)
+        self.assertEqual(code, 1)
+        self.assertIn(f"head_sha {self.base[:7]} does not match HEAD", stderr)
 
 
 class BoundaryTests(unittest.TestCase):

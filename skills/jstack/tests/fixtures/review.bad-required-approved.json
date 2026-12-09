@@ -1,0 +1,1 @@
+{"version":1,"head_sha":"7b395bc","verdict":"approve","findings":[{"id":"F1","axis":"correctness","severity":"required","file":"a.py","line":1,"text":"Missing check","fix":"Add the check"}],"contract_coverage":[{"done_id":"D1","state":"met"}],"verification":{"tests_reviewed":true,"checks_run":[]}}
