@@ -5,7 +5,8 @@
 //! DuckDB to re-run column compression/FSST analysis as the tables grew,
 //! which made throughput collapse over time.
 //!
-//! Fail fast: any error prints and exits with code 1. No retries, no
+//! Fail fast: any error prints and exits with code 1, except a line that is
+//! not JSON, which is skipped and counted. No retries, no
 //! rollback, no re-ingest — the output DB is recreated from scratch on
 //! every run.
 
@@ -41,6 +42,7 @@ pub struct RunSummary {
     #[allow(dead_code)]
     pub entry_counts: HashMap<String, u64>,
     pub unknown_variants: HashMap<String, u64>,
+    pub skipped_lines: usize,
     #[allow(dead_code)]
     pub unknown_models: HashMap<String, u64>,
 }
@@ -111,6 +113,7 @@ pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
     let (tx, rx) = bounded::<ParsedFile>(jobs * 2);
 
     let processed = Arc::new(AtomicUsize::new(0));
+    let skipped = Arc::new(AtomicUsize::new(0));
     let unknown_models_global: Arc<std::sync::Mutex<HashMap<String, u64>>> =
         Arc::new(std::sync::Mutex::new(HashMap::new()));
     let unknown_variants_global: Arc<std::sync::Mutex<HashMap<String, u64>>> =
@@ -141,9 +144,17 @@ pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
     let pricing_for_parsers = pricing_arc.clone();
     let files_arc = Arc::new(files);
     let files_for_parsers = files_arc.clone();
+    let skipped_for_parsers = skipped.clone();
     let parser_handle = std::thread::spawn(move || {
         files_for_parsers.par_iter().for_each_with(tx, |tx, path| {
             let parsed = parse_file(path, pricing_for_parsers.as_ref());
+            for (line, msg) in &parsed.skipped_lines {
+                eprintln!(
+                    "  {}:{} skipped, not json: {}",
+                    parsed.transcript.file_path, line, msg
+                );
+            }
+            skipped_for_parsers.fetch_add(parsed.skipped_lines.len(), Ordering::Relaxed);
             if !parsed.failures.is_empty() {
                 for (line, msg) in &parsed.failures {
                     eprintln!("  {}:{} parse: {}", parsed.transcript.file_path, line, msg);
@@ -290,6 +301,10 @@ pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
             eprintln!("  - {k}  (count={})", unknown_vars[k]);
         }
     }
+    let skipped_n = skipped.load(Ordering::Relaxed);
+    if skipped_n > 0 {
+        eprintln!("Skipped:      {skipped_n} lines that are not JSON");
+    }
     let elapsed = started.elapsed();
     let h = elapsed.as_secs() / 3600;
     let m = (elapsed.as_secs() % 3600) / 60;
@@ -300,6 +315,7 @@ pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
         files_processed: processed_n,
         entry_counts: counts,
         unknown_variants: unknown_vars.clone(),
+        skipped_lines: skipped_n,
         unknown_models: unknown.clone(),
     };
     drop(unknown_vars);

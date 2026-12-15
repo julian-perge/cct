@@ -40,6 +40,7 @@ pub struct ParsedFile {
     pub transcript: TranscriptCols,
     pub entries: Vec<EntryRows>,
     pub failures: Vec<(usize, String)>,
+    pub skipped_lines: Vec<(usize, String)>,
     pub unknown_models: Vec<String>,
     /// Enum names that had unrecognised variants dropped during parsing.
     pub unknown_variants: Vec<String>,
@@ -174,6 +175,7 @@ fn iso_from_systime(t: std::time::SystemTime) -> Option<String> {
 
 pub fn parse_file(path: &Path, pricing: &HashMap<String, PriceRow>) -> ParsedFile {
     let mut failures = Vec::new();
+    let mut skipped_lines = Vec::new();
     let mut entries: Vec<EntryRows> = Vec::new();
     let mut first_ts: Option<String> = None;
     let mut last_ts: Option<String> = None;
@@ -208,6 +210,7 @@ pub fn parse_file(path: &Path, pricing: &HashMap<String, PriceRow>) -> ParsedFil
                 },
                 entries,
                 failures,
+                skipped_lines,
                 unknown_models,
                 unknown_variants,
             };
@@ -232,7 +235,7 @@ pub fn parse_file(path: &Path, pricing: &HashMap<String, PriceRow>) -> ParsedFil
         let raw_value: Value = match serde_json::from_str(trimmed) {
             Ok(v) => v,
             Err(e) => {
-                failures.push((line_no, format!("not json: {e}")));
+                skipped_lines.push((line_no, e.to_string()));
                 continue;
             }
         };
@@ -280,6 +283,7 @@ pub fn parse_file(path: &Path, pricing: &HashMap<String, PriceRow>) -> ParsedFil
         },
         entries,
         failures,
+        skipped_lines,
         unknown_models,
         unknown_variants,
     }

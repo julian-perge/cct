@@ -21,7 +21,7 @@ fn cut_last_line_is_skipped_and_counted() {
     content.push_str(&last[..last.len() / 2]);
     fs::write(in_dir.join("session.jsonl"), content).unwrap();
 
-    run_ingest(IngestArgs {
+    let summary = run_ingest(IngestArgs {
         input_dir: in_dir,
         jobs: 1,
         output: db_path.clone(),
@@ -30,6 +30,7 @@ fn cut_last_line_is_skipped_and_counted() {
     })
     .expect("ingest succeeds");
 
+    assert_eq!(summary.skipped_lines, 1);
     let conn = Connection::open(&db_path).expect("open db");
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM last_prompt_entries", [], |r| r.get(0))
