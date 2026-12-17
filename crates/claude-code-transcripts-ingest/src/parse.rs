@@ -217,13 +217,20 @@ pub fn parse_file(path: &Path, pricing: &HashMap<String, PriceRow>) -> ParsedFil
         }
     };
 
-    for (idx, line) in BufReader::new(f).lines().enumerate() {
+    for (idx, line) in BufReader::new(f).split(b'\n').enumerate() {
         let line_no = idx + 1;
         let raw_line = match line {
             Ok(l) => l,
             Err(e) => {
                 failures.push((line_no, format!("io: {e}")));
                 break;
+            }
+        };
+        let raw_line = match String::from_utf8(raw_line) {
+            Ok(l) => l,
+            Err(e) => {
+                skipped_lines.push((line_no, e.to_string()));
+                continue;
             }
         };
         let cleaned: String = raw_line.chars().filter(|c| *c != '\0').collect();

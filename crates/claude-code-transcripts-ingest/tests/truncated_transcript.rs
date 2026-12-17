@@ -4,8 +4,22 @@ use std::process::Command;
 use duckdb::Connection;
 use tempfile::TempDir;
 
+const CUT_FILE_LINE: &str =
+    r#"{"type":"last-prompt","lastPrompt":"cut session","sessionId":"cut"}"#;
+
 #[test]
 fn ingest_keeps_valid_entries_when_the_last_line_is_cut() {
+    assert_valid_entries_are_kept(CUT_FILE_LINE.strip_suffix('}').unwrap().as_bytes());
+}
+
+#[test]
+fn ingest_keeps_valid_entries_when_the_cut_is_inside_a_character() {
+    let mut cut = br#"{"type":"last-prompt","lastPrompt":"caf"#.to_vec();
+    cut.push("é".as_bytes()[0]);
+    assert_valid_entries_are_kept(&cut);
+}
+
+fn assert_valid_entries_are_kept(cut: &[u8]) {
     let tmp = TempDir::new().expect("tempdir");
     let input = tmp.path().join("in");
     let db_path = tmp.path().join("out.duckdb");
@@ -14,16 +28,8 @@ fn ingest_keeps_valid_entries_when_the_last_line_is_cut() {
     let clean_file = input.join("clean.jsonl");
     let cut_file = input.join("cut.jsonl");
     let clean_line = r#"{"type":"last-prompt","lastPrompt":"clean session","sessionId":"clean"}"#;
-    let cut_file_line = r#"{"type":"last-prompt","lastPrompt":"cut session","sessionId":"cut"}"#;
     fs::write(&clean_file, format!("{clean_line}\n")).unwrap();
-    fs::write(
-        &cut_file,
-        format!(
-            "{cut_file_line}\n{}",
-            cut_file_line.strip_suffix('}').unwrap()
-        ),
-    )
-    .unwrap();
+    fs::write(&cut_file, [CUT_FILE_LINE.as_bytes(), b"\n", cut].concat()).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_cct"))
         .args(["ingest", "--no-progress", "--jobs", "1", "--input-dir"])
