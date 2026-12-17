@@ -1253,7 +1253,7 @@ pub enum AttachmentData {
             with = "opt_nullable"
         )]
         delta_summary: Option<Option<String>>,
-        #[serde(rename = "outputFilePath")]
+        #[serde(rename = "outputFilePath", default)]
         output_file_path: String,
     },
 
@@ -2374,6 +2374,15 @@ mod format_2026_08_tests {
         rt(&format!(
             r#"{{{ENV},"type":"attachment","attachment":{{"type":"task_status","taskId":"a1","taskType":"local_agent","description":"Fix contracts","status":"running","deltaSummary":null,"outputFilePath":"/tmp/a1.output"}}}}"#
         ));
+    }
+
+    /// Claude Code 2.1.346 and 2.1.347 can leave `outputFilePath` out.
+    #[test]
+    fn attachment_task_status_parses_without_an_output_file_path() {
+        let json = format!(
+            r#"{{{ENV},"type":"attachment","attachment":{{"type":"task_status","taskId":"a1","taskType":"local_agent","description":"Fix contracts","status":"running","deltaSummary":null}}}}"#
+        );
+        serde_json::from_str::<Entry>(&json).unwrap();
     }
 
     /// Newer clients describe auto mode through flags and omit `reminderType`

@@ -4,10 +4,6 @@
 //! whole ingest, then commits once at the end. Per-batch commits caused
 //! DuckDB to re-run column compression/FSST analysis as the tables grew,
 //! which made throughput collapse over time.
-//!
-//! Fail fast: any error prints and exits with code 1. No retries, no
-//! rollback, no re-ingest — the output DB is recreated from scratch on
-//! every run.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -30,14 +26,11 @@ use crate::schema::{
     COMMENTS_DDL, DEDUPED_TABLE_DDL, INDEXES_DDL, PK_DDL, SCHEMA_DDL, TOOL_USES_VIEW_DDL,
 };
 
-/// Summary returned by [`run_ingest`]. `unknown_variants` is read by the
-/// integration test for the `last-prompt:no-fields` counter; the other three
-/// fields are populated for future test/observability use and currently
-/// unread, hence the field-level `allow(dead_code)`.
 #[derive(Debug, Default, Clone)]
 pub struct RunSummary {
     #[allow(dead_code)]
     pub files_processed: usize,
+    pub skipped_lines: usize,
     #[allow(dead_code)]
     pub entry_counts: HashMap<String, u64>,
     pub unknown_variants: HashMap<String, u64>,
@@ -58,12 +51,6 @@ pub fn run(cli: IngestArgs) -> ! {
 /// Library entry point used by `pub fn run` (the binary path) and by integration
 /// tests. Returns `Err` for top-level setup/IO/DB failures so callers can avoid
 /// `process::exit`.
-///
-/// Limitation: the parser worker thread (spawned at line ~110 of this file)
-/// still calls `die` (process-exit) on a JSONL parse failure — threading that
-/// error back through the channel is out of scope. Tests that drive
-/// `run_ingest` must use well-formed fixtures. The originally-reported parse
-/// failure is covered by the manual real-corpus smoke (acceptance criterion 1).
 pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
     let started = Instant::now();
     let jobs = if cli.jobs == 0 {
@@ -142,19 +129,29 @@ pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
     let files_arc = Arc::new(files);
     let files_for_parsers = files_arc.clone();
     let parser_handle = std::thread::spawn(move || {
-        files_for_parsers.par_iter().for_each_with(tx, |tx, path| {
-            let parsed = parse_file(path, pricing_for_parsers.as_ref());
-            if !parsed.failures.is_empty() {
-                for (line, msg) in &parsed.failures {
-                    eprintln!("  {}:{} parse: {}", parsed.transcript.file_path, line, msg);
+        files_for_parsers
+            .par_iter()
+            .map_with(tx, |tx, path| {
+                let parsed = parse_file(path, pricing_for_parsers.as_ref());
+                for (line, error) in &parsed.skipped_lines {
+                    eprintln!(
+                        "  {}:{line} skipped: not json: {error}",
+                        parsed.transcript.file_path
+                    );
                 }
-                die(format!("parse failure in {}", parsed.transcript.file_path));
-            }
-            if parsed.entries.is_empty() {
-                return;
-            }
-            let _ = tx.send(parsed);
-        });
+                if !parsed.failures.is_empty() {
+                    for (line, msg) in &parsed.failures {
+                        eprintln!("  {}:{} parse: {}", parsed.transcript.file_path, line, msg);
+                    }
+                    die(format!("parse failure in {}", parsed.transcript.file_path));
+                }
+                let skipped_count = parsed.skipped_lines.len();
+                if !parsed.entries.is_empty() {
+                    let _ = tx.send(parsed);
+                }
+                skipped_count
+            })
+            .sum::<usize>()
     });
 
     // Single transaction for the whole ingest: keep appenders open across
@@ -239,7 +236,7 @@ pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
     }
     tx.commit().map_err(|e| format!("commit: {e}"))?;
 
-    parser_handle
+    let skipped_lines = parser_handle
         .join()
         .map_err(|_| "parser thread panicked".to_string())?;
 
@@ -265,6 +262,11 @@ pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
 
     eprintln!("\n── Ingest report ──");
     eprintln!("Files:        {processed_n} processed");
+    match skipped_lines {
+        0 => {}
+        1 => eprintln!("Skipped:      1 line that is not JSON"),
+        n => eprintln!("Skipped:      {n} lines that are not JSON"),
+    }
     eprintln!("Entries:      total={total_entries}");
     if !counts.is_empty() {
         let mut keys: Vec<&String> = counts.keys().collect();
@@ -298,6 +300,7 @@ pub fn run_ingest(cli: IngestArgs) -> Result<RunSummary, String> {
 
     let summary = RunSummary {
         files_processed: processed_n,
+        skipped_lines,
         entry_counts: counts,
         unknown_variants: unknown_vars.clone(),
         unknown_models: unknown.clone(),
