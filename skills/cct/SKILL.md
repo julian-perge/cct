@@ -31,7 +31,7 @@ Four rules keep the numbers right:
 - A session has several files when it was continued or had subagents. Join tables with `USING (file)`, and group by `session_id` for the whole session.
 - `cost_usd` is the list price of the API. A subscription does not bill it.
 
-The dialect has no `REGEXP` and no `WITH RECURSIVE`, and a correlated subquery works only in simple cases. Use `LIKE`, `GLOB`, a join or `cct grep`. A query such as `SELECT * FROM tool_calls` over all sessions needs too much memory, so name the columns or add a `LIMIT`.
+The dialect has no `REGEXP` and no `WITH RECURSIVE`, and a correlated subquery works only in simple cases. Use `LIKE`, `GLOB`, a join or `cct grep`. A query such as `SELECT * FROM tool_calls` over all sessions needs too much memory, so add a `LIMIT` or a filter.
 
 The most expensive sessions:
 

@@ -107,6 +107,16 @@ test "an answer in a copied session is billed once, in the oldest file" {
     }
 }
 
+test "answers without an id are different answers" {
+    provide { Quiet } {
+        let unnamed = beta("09:00:00", assistant("m1", "null", usage_json(1, 0, 0, 1), "")).replace("\"id\":\"m1\",", "")
+        write_log(BETA_FILE, [unnamed.clone(), unnamed.clone()], "2026-11-02T09:00:20Z")?
+        write_log(ALPHA_FILE, [unnamed.clone()], "2026-11-02T09:00:20Z")?
+        assert at_path(std.json.Value.parse(ask("report|usage|--all|--json")?.out)?, ["total", "calls"]) == "3"
+        assert column("sql|SELECT count(*) AS n FROM answers", "n")? == "3"
+    }
+}
+
 test "an answer in fast mode costs twice as much" {
     provide { Quiet } {
         let fast = usage_json(1_000_000, 0, 0, 0).replace("\"input_tokens\"", "\"speed\":\"fast\",\"input_tokens\"")

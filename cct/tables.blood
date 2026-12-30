@@ -157,7 +157,7 @@ priv fn rows_in(file: Transcript, number: u64, input_dir: str, filter: Filter, n
     let rows = Rows {}
     let faults: Vec<str> = []
     let session = Session {}
-    let answers = Answers {}
+    let answers = Answers { path: file.path.clone() }
     let calls: Vec<Call> = []
     let results: Map<str, Result> = Map.new()
     file.each(needs.wanted(filter), mut faults) { entry =>
@@ -239,7 +239,7 @@ priv fn sql(files: Vec<Transcript>, input_dir: str, filter: Filter, query: str, 
     queried(files, input_dir, filter, query, mut faults) catch {
         bsqlite.Error.Sql { at } => fail problem("the query does not work from character ${at + 1} on: ${query[std.num.min(at, query.len())..]}")
         bsqlite.Error.NotFound => fail problem("the query names a table, a column or a function that does not exist. `$NAME sql` alone shows the tables.")
-        bsqlite.Error.ResourceLimit => fail problem("the query needs too much memory. Add a LIMIT, name the columns that you need, or narrow it with --since, --session or --cwd.")
+        bsqlite.Error.ResourceLimit => fail problem("the query needs too much memory. Add a LIMIT, or narrow it with --since, --session or --cwd.")
         fault => fail problem("the query failed: ${bsqlite.error_text(fault)}. `$NAME sql` alone shows the tables.")
     }
 }

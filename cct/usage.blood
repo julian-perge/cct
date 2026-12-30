@@ -30,7 +30,7 @@ priv fn spend_more(mut by_model: Map<str, Spend>, model: str, spend: Spend) {
 }
 
 priv fn billed_in(file: Transcript, filter: Filter) -> Part<Map<str, Answer>> needs { std.sys.Fs } {
-    let answers = Answers {}
+    let answers = Answers { path: file.path.clone() }
     let faults: Vec<str> = []
     file.each(filter.wanted_in_any_folder(["assistant"]), mut faults) { entry => answers.see(entry) }
     let found: Map<str, Answer> = Map.new()

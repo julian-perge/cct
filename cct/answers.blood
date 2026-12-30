@@ -41,13 +41,13 @@ priv fn answer_of(entry: Entry, message: std.json.Cursor) -> Option<Answer> {
     })
 }
 
-struct Answers { by_id: Map<str, Answer> = Map.new() }
+struct Answers { path: str = "", by_id: Map<str, Answer> = Map.new() }
 
 fn Answers.see(mut answers: Answers, entry: Entry) {
     if !is_same(entry.kind, "assistant") { return }
     let .Some(message) = entry.message else { return }
     let .Some(answer) = answer_of(entry, message) else { return }
-    let id = text_of(message, "id") ?? "line ${entry.line}"
+    let id = text_of(message, "id") ?? "${answers.path}:${entry.line}"
     if answers.by_id.get_view(id) is .Some(other) && !answer.is_better(other) { return }
     answers.by_id.insert(id, answer)
 }
