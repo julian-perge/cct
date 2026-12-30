@@ -1,6 +1,6 @@
 namespace cct
 
-const PROMPT_MARKS: [str; 2] = ["\"promptSource\"", "<command-name>"]
+const PROMPT_MARKS: [str; 3] = ["\"promptSource\"", "\"queued_command\"", "<command-name>"]
 const WAYS: str = "typed queued suggestion_accepted command"
 const NOTES: [str; 3] = ["system-reminder", "ide_opened_file", "ide_selection"]
 const WRITTEN_BY_AN_APP: [str; 5] = ["──── From: ", "You are working inside Orca, a multi-agent IDE.", "<orca-first-run", "<create-pr-command", "<bash-input"]
@@ -30,7 +30,14 @@ priv fn command_in(text: str) -> Option<str> {
     if is_built_in { .None } else { .Some(name) }
 }
 
+priv fn queued_in(attachment: std.json.Cursor) -> Option<Sent> {
+    if !is_type(attachment, "queued_command") || text_of(attachment, "commandMode") != .Some("prompt") { return .None }
+    let author = if field_of(attachment, "origin") is .Some(origin) { text_of(origin, "kind") ?? "" } else { "sdk" }
+    .Some(Sent { way: "queued", author: .Some(author), text: std.text.join(texts(field_of(attachment, "prompt")), "\n") })
+}
+
 priv fn sent_in(entry: Entry) -> Option<Sent> {
+    if field_of(entry.fields, "attachment") is .Some(attachment) { return queued_in(attachment) }
     let is_local = is_same(entry.kind, "system")
     if !is_local && !is_same(entry.kind, "user") { return .None }
     let text = if is_local { entry.text("content") ?? "" } else { std.text.join(texts(entry.content()), "\n") }

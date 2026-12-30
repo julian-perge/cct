@@ -29,7 +29,7 @@ const SCHEMA: str = """
         at TEXT,
         cwd TEXT,
         app TEXT,                -- the entrypoint, such as cli, claude-desktop, claude-vscode or orca
-        source TEXT,             -- typed, queued, suggestion_accepted or command
+        source TEXT,             -- typed, queued (also while a turn ran), suggestion_accepted or command
         prompt TEXT              -- a slash command is its name and text, such as /review the login page
     );
     CREATE TABLE tool_calls (
