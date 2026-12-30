@@ -329,3 +329,31 @@ test "a slash command counts as its name and text when a person typed it" {
         }
     }
 }
+
+priv fn waiting(mode: str, origin: str, prompt: str) -> str {
+    let sender = if origin == "" { "" } else { r#","origin":{"kind":"ORIGIN"}"#.replace("ORIGIN", origin) }
+    r#""type":"attachment","attachment":{"type":"queued_command","commandMode":"MODE","prompt":PROMPTSENDER}"#.replace("MODE", mode).replace("SENDER", sender).replace("PROMPT", prompt)
+}
+
+test "a prompt that a person typed while a turn ran counts" {
+    provide { Quiet } {
+        let note = r#"{"type":"text","text":"<ide_opened_file>a.md</ide_opened_file>"}"#
+        let in_orca = r#"[{"type":"text","text":"in Orca"}]"#
+        write_log("$PROJECTS/-w/sent.jsonl", [
+            written("01", "cli", waiting("prompt", "human", r#""in the terminal""#))
+            written("02", "claude-vscode", waiting("prompt", "human", r#"[NOTE,{"type":"text","text":"in VS Code"}]"#.replace("NOTE", note)))
+            written("03", "cli", waiting("prompt", "peer", r#""from another session""#))
+            written("04", "cli", waiting("task-notification", "task-notification", r#""a task ended""#))
+            written("05", "orca", waiting("prompt", "", in_orca))
+            written("06", "orca", waiting("prompt", "", r#"[{"type":"text","text":"──── From: worker_1 (worker_done) ────\nSubject: done"}]"#))
+            written("07", "orca", waiting("task-notification", "", r#""a task of Orca ended""#))
+            written("08", "claude-desktop", waiting("prompt", "", r#""<ci-monitor-event>a check failed</ci-monitor-event>""#))
+        ], "2026-11-05T10:08:00Z")?
+        write_log("$PROJECTS/-w/child.jsonl", [started("subprocess"), written("20", "cli", waiting("prompt", "human", r#""in claude -p""#))], "2026-11-05T10:20:00Z")?
+        for command in ["prompts", "sql|SELECT app, source, prompt FROM prompts ORDER BY at"] {
+            assert column(command, "prompt")? == "in the terminal,in VS Code,in Orca"
+            assert column(command, "app")? == "cli,claude-vscode,orca"
+            assert column(command, "source")? == "queued,queued,queued"
+        }
+    }
+}
