@@ -56,7 +56,7 @@ const HELP: str = """
     written before --since, or before the oldest row that fits in the limit, is not read.
     """
 
-priv fn table_for(options: Options, files: Vec<Transcript>, filter: Filter, input_dir: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Problem } {
+priv fn table_for(options: Options, files: Vec<Transcript>, filter: Filter, input_dir: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Problem } {
     let most = options.most()
     match options.command() {
         "find" => find(files, filter, input_dir, most, mut faults),
@@ -100,7 +100,7 @@ priv fn say(text: str) needs { std.sys.Stdio } fails { Problem } {
     let _ = std.sys.Stdio.write_out_or_broken_pipe("$text\n") catch { std.sys.IoError { kind, .. } => fail problem("cannot write to stdout: ${kind.message()}") }
 }
 
-priv fn answer(options: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Problem } {
+priv fn answer(options: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { Problem } {
     let command = options.command()
     if command == "sql" && options.operands().is_empty() { return say(SCHEMA.trim())? }
     let folder = working_folder(options.folder())?
@@ -127,7 +127,7 @@ priv fn answer(options: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
     if command != "sql" && table.rows.len() == options.most() { note("${table.rows.len()} rows, the limit. Raise it with --limit.") }
 }
 
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
     let is_asked = args.contains("-h") || args.contains("--help")
     try {
         if is_asked || args.is_empty() {

@@ -7,7 +7,7 @@ const ALPHA_FILE: str = "/logs/projects/-home-dev-alpha/aaaaaaaa-1111-4111-8111-
 const BETA_FILE: str = "/logs/projects/-home-dev-beta/bbbbbbbb-2222-4222-8222-222222222222.jsonl"
 const AGENT_FILE: str = "/logs/projects/-home-dev-alpha/aaaaaaaa-1111-4111-8111-111111111111/subagents/agent-a1b2c3.jsonl"
 
-bundle Quiet = { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic }
+bundle Quiet = { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic }
 
 struct Told { code: u8, out: str, err: str }
 
@@ -85,7 +85,7 @@ priv fn stage() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     write_log(BETA_FILE, beta_lines(), "2026-11-02T09:00:20Z")?
 }
 
-priv fn ask(args: str) -> Told needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+priv fn ask(args: str) -> Told needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     let words: Vec<str> = ["--input-dir", PROJECTS]
@@ -97,7 +97,7 @@ priv fn ask(args: str) -> Told needs { std.sys.Clock, std.sys.Env, std.sys.Fs, s
     Told { code, out: out.replace("\\\\", "/"), err: err.replace("\\", "/") }
 }
 
-priv fn column(args: str, name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed, std.json.Bad } {
+priv fn column(args: str, name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed, std.json.Bad } {
     let values: Vec<str> = []
     for line in ask("$args|--json")?.out.lines() {
         match std.json.Value.parse(line)?.get_view(name) { .Some(.Str(text)) => values.push(text.clone()), .Some(other) => values.push(other.encode()), .None => values.push("no $name") }

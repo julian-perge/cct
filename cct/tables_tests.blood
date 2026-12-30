@@ -1,6 +1,6 @@
 namespace cct
 
-priv fn rows(query: str, more: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+priv fn rows(query: str, more: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
     let lines = ask("sql|$query|--width|0$more")?.out.lines()
     std.text.join(lines.slice(1, lines.len()), " / ")
 }
@@ -22,6 +22,14 @@ test "a query reads the tables" {
         ] { assert rows(query, "")? == told }
         assert rows("SELECT * FROM tool_calls WHERE name = 'Read'", "")?.contains("port = 8080")
         assert ask("sql|SELECT name AS tool FROM tool_calls ORDER BY 1 LIMIT 1|--json")?.out == "{\"tool\": \"Bash\"}\n"
+    }
+}
+
+test "a query can ask for random values" {
+    provide { Quiet } {
+        stage()?
+        assert rows("SELECT random() IS NOT NULL AND length(randomblob(4)) = 4", "")? == "1"
+        assert rows("SELECT count(*) FROM (SELECT line FROM entries ORDER BY random() LIMIT 5)", "")? == "5"
     }
 }
 

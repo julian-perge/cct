@@ -37,7 +37,7 @@ Costs are the [list prices of the API](https://platform.claude.com/docs/en/about
 
 ## Build
 
-`cct` is written in [Blood](https://github.com/anomalyco/blood) 0.0.26, which needs Clang 16 or newer. It runs on macOS, Linux and Windows.
+`cct` is written in [Blood](https://github.com/anomalyco/blood) 0.0.28, which needs Clang 16 or newer. It runs on macOS, Linux and Windows.
 
 ```sh
 blood build program.main -o ~/.local/bin/cct
@@ -46,11 +46,11 @@ blood build program.main -o ~/.local/bin/cct
 This repository makes no releases. To build `cct` from another Blood workspace, add the library and call it from a `main`:
 
 ```blood
-Dep { name: "cct", source: .Git { url: "https://github.com/julian-perge/cct.git", rev: "COMMIT", path: "cct" }, caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio] }
+Dep { name: "cct", source: .Git { url: "https://github.com/julian-perge/cct.git", rev: "COMMIT", path: "cct" }, caps: [.Clock, .Env, .Fs, .Random, .Scheduler, .Stdio] }
 ```
 
 ```blood
-pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     provide { std.tasks.PoolTasks } { cct.run(std.os.args()) }
 }
 ```
@@ -58,7 +58,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
 The library uses the package `bsqlite`, so `workspace.blood` also needs this line:
 
 ```blood
-grants: [Grant { via: ["cct", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }]
+grants: [Grant { via: ["cct", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]
 ```
 
 ## Development
