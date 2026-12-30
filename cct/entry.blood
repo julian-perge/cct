@@ -2,6 +2,7 @@ namespace cct
 
 struct Entry {
     line: u64
+    has_parent_session: bool
     kind: [u8] = ""
     subtype: [u8] = ""
     session: [u8] = ""
@@ -15,9 +16,9 @@ priv fn is_same(a: [u8], b: [u8]) -> bool { std.slice.eq(a, b) }
 
 priv fn raw(value: std.json.Cursor) -> [u8] { value.as_str_raw() ?? "" }
 
-priv fn with_entry(line: u64, text: [u8], see: Entry -> ()) fails { std.json.Bad } {
+priv fn with_entry(line: u64, has_parent_session: bool, text: [u8], see: Entry -> ()) fails { std.json.Bad } {
     let fields = std.json.Cursor.new(text)
-    let entry = Entry { line, fields }
+    let entry = Entry { line, has_parent_session, fields }
     let has_uuid = false
     let written: [u8] = ""
     let rest = fields

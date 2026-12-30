@@ -243,3 +243,44 @@ test "an answer without rows is empty and says so" {
         assert told.code == 0 && told.out == "" && told.err == "cct: no rows\n"
     }
 }
+
+priv fn sent(at: str, source: str, app: str, origin: str, content: str) -> str {
+    line("sent", "/w", "2026-11-05T10:$at:00.000Z", r#""entrypoint":"APP","turnOrigin":"ORIGIN",MORE"#.replace("APP", app).replace("ORIGIN", origin).replace("MORE", typed(source, std.json.encode(content))))
+}
+
+priv fn started(how: str) -> str {
+    r#"{"type":"derived-from","v":1,"sessionId":"child","sessions":[{"type":"claude_code_session","id":"sent","via":"HOW","started":"child"}]}"#.replace("HOW", how)
+}
+
+test "a prompt counts when a person typed it, in every app" {
+    provide { Quiet } {
+        write_log("$PROJECTS/-w/sent.jsonl", [
+            sent("01", "typed", "cli", "human", "in the terminal")
+            sent("02", "sdk", "claude-desktop", "human", "<system-reminder>\nlinked\n</system-reminder>\nin the desktop app")
+            sent("03", "sdk", "claude-desktop", "sdk", "<system-reminder>\nlinked\n</system-reminder>\nBackground from another session")
+            sent("04", "sdk", "claude-desktop", "host_synthetic", "a side session ended")
+            sent("05", "sdk", "claude-desktop", "human", "<create-pr-command>\nfrom a button\n</create-pr-command>")
+            sent("06", "sdk", "claude-desktop", "human", "<bash-input>ls</bash-input><bash-stdout>a</bash-stdout>")
+            sent("07", "sdk", "orca", "sdk", "in Orca")
+            sent("08", "sdk", "orca", "sdk", "──── From: worker_1 (worker_done) ────\nSubject: done")
+            sent("09", "sdk", "orca", "sdk", "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.")
+            sent("10", "sdk", "orca", "sdk", "<orca-first-run>\nhello\n</orca-first-run>")
+            sent("11", "sdk", "claude-vscode", "human", "<ide_opened_file>a.md</ide_opened_file>\n<ide_selection>b</ide_selection>\nin VS Code")
+            sent("12", "sdk", "sdk-cli", "sdk", "from claude -p")
+            sent("13", "sdk", "sdk-cli", "human", "on a phone")
+            sent("14", "sdk", "cli", "human", "on a phone into the terminal")
+            sent("15", "system", "cli", "peer", "from another session")
+            sent("16", "system", "orca", "task_notification", "a task ended")
+        ], "2026-11-05T10:17:00Z")?
+        write_log("$PROJECTS/-w/child.jsonl", [
+            started("subprocess")
+            sent("20", "sdk", "orca", "sdk", "from claude -p in a session of Orca")
+            sent("21", "typed", "cli", "human", "from an agent into a test session")
+        ], "2026-11-05T10:22:00Z")?
+        write_log("$PROJECTS/-w/launched.jsonl", [started("launch"), sent("23", "typed", "cli", "human", "in a launched session")], "2026-11-05T10:24:00Z")?
+        assert column("prompts", "prompt")? == "in the terminal,in the desktop app,in Orca,in VS Code,on a phone,on a phone into the terminal,in a launched session"
+        for command in ["prompts", "sql|SELECT source FROM prompts ORDER BY at"] {
+            assert column(command, "source")? == "typed,claude-desktop,orca,claude-vscode,sdk-cli,cli,typed"
+        }
+    }
+}

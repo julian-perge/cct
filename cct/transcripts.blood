@@ -2,6 +2,7 @@ namespace cct
 
 const PART: u64 = 1 << 22
 const CLOCK_GAP: i64 = 60 * 1_000_000_000
+const DERIVED_FROM: str = r#"{"type":"derived-from""#
 
 struct Transcript { path: str, is_subagent: bool, modified: std.time.Timestamp }
 
@@ -68,20 +69,24 @@ priv fn each_line(path: str, see: (u64, [u8]) -> ()) needs { std.sys.Fs } fails 
 
 priv fn is_closed(line: [u8]) -> bool { line.len() > 1 && line[0] == '{' && line[line.len() - 1] == '}' }
 
+priv fn names_parent(line: [u8]) -> bool { std.bytes.starts_with(line, DERIVED_FROM) && holds(line, r#""via":"subprocess""#) }
+
 priv fn cleaned(line: [u8]) -> Vec<u8> {
     std.bytes.of_str(std.text.from_utf8_lossy([byte for byte in line if byte != 0]).trim())
 }
 
 fn Transcript.each(transcript: Transcript, wanted: Wanted, mut faults: Vec<str>, see: Entry -> ()) needs { std.sys.Fs } {
+    let has_parent = false
     try {
         each_line(transcript.path) { number, line =>
+            if names_parent(line) { has_parent = true }
             if is_closed(line) {
                 if !wanted.fits(line) { return }
-                if (try with_entry(number, line, see)) is .Ok(_) { return }
+                if (try with_entry(number, has_parent, line, see)) is .Ok(_) { return }
             }
             let clean = cleaned(line)
             if clean.is_empty() { return }
-            if (try with_entry(number, clean, see)) is .Err(_) { faults.push("${transcript.path}:$number is not JSON") }
+            if (try with_entry(number, has_parent, clean, see)) is .Err(_) { faults.push("${transcript.path}:$number is not JSON") }
         }?
     } catch { std.sys.IoError { kind, .. } => faults.push("${transcript.path} cannot be read: ${kind.message()}") }
 }

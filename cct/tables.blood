@@ -28,7 +28,7 @@ const SCHEMA: str = """
         session_id TEXT,
         at TEXT,
         cwd TEXT,
-        source TEXT,             -- typed, queued or suggestion_accepted
+        source TEXT,             -- typed, queued or suggestion_accepted, or the entrypoint of an app: orca, claude-desktop, claude-vscode and others
         prompt TEXT
     );
     CREATE TABLE tool_calls (
