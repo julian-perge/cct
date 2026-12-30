@@ -271,7 +271,8 @@ test "a prompt counts when a person typed it, in every app" {
             sent("14", "sdk", "cli", "human", "on a phone into the terminal")
             sent("15", "system", "cli", "peer", "from another session")
             sent("16", "system", "orca", "task_notification", "a task ended")
-        ], "2026-11-05T10:17:00Z")?
+            sent("17", "queued", "cli", "human", "sent by an app for the user").replace(r#""turnOrigin""#, r#""textNotTyped":true,"turnOrigin""#)
+        ], "2026-11-05T10:18:00Z")?
         write_log("$PROJECTS/-w/child.jsonl", [
             started("subprocess")
             sent("20", "sdk", "orca", "sdk", "from claude -p in a session of Orca")
@@ -348,7 +349,8 @@ test "a prompt that a person typed while a turn ran counts" {
             written("06", "orca", waiting("prompt", "", r#"[{"type":"text","text":"──── From: worker_1 (worker_done) ────\nSubject: done"}]"#))
             written("07", "orca", waiting("task-notification", "", r#""a task of Orca ended""#))
             written("08", "claude-desktop", waiting("prompt", "", r#""<ci-monitor-event>a check failed</ci-monitor-event>""#))
-        ], "2026-11-05T10:08:00Z")?
+            written("09", "cli", waiting("prompt", "human", r#""sent by an app for the user""#).replace(r#""commandMode""#, r#""textNotTyped":true,"commandMode""#))
+        ], "2026-11-05T10:09:00Z")?
         write_log("$PROJECTS/-w/child.jsonl", [started("subprocess"), written("20", "cli", waiting("prompt", "human", r#""in claude -p""#))], "2026-11-05T10:20:00Z")?
         for command in ["prompts", "sql|SELECT app, source, prompt FROM prompts ORDER BY at"] {
             assert column(command, "prompt")? == "in the terminal,in VS Code,in Orca"
