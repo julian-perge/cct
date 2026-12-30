@@ -1,12 +1,5 @@
-/target
-/.claude/
-/test/
-*.duckdb
-*.duckdb.tmp/
-*.parquet
 .DS_Store
-out/
-.agents/
-.playwright-cli/
-scripts/
-skills-lock.json
+.blood/
+/cct-*
+*.exe
+*.pdb

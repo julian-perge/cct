@@ -1,0 +1,101 @@
+namespace cct
+
+const ERROR_LENGTH: u64 = 300
+const BUILT_IN: str = "clear model compact login mcp plugin hooks context sandbox terminal-setup help config permissions cost doctor bug init review memory status fast voice logout listen"
+
+@derive(std.Json)
+struct Skill { name: str, source: str }
+
+@derive(Copy, std.Json)
+struct Tokens { input: u64 = 0, cache_read: u64 = 0, cache_write: u64 = 0, output: u64 = 0 }
+
+struct Work {
+    start: Option<std.time.Timestamp> = .None
+    end: Option<std.time.Timestamp> = .None
+    calls: u64 = 0
+    models: Map<str, u64> = Map.new()
+    tokens: Tokens = Tokens {}
+    tools: Map<str, u64> = Map.new()
+    skills: Vec<Skill> = []
+    errors: Vec<str> = []
+}
+
+fn Work.add_skill(mut work: Work, name: str, source: str) {
+    if name == "" || work.skills.any({ skill => skill.name == name && skill.source == source }) { return }
+    work.skills.push(Skill { name: name.clone(), source: source.clone() })
+}
+
+fn Work.add_answer(mut work: Work, answer: Answer) {
+    work.calls += 1
+    if answer.model != "" { add(mut work.models, answer.model, 1) }
+    work.tokens.input += answer.input
+    work.tokens.cache_read += answer.cache_read
+    work.tokens.cache_write += answer.cache_5m + answer.cache_1h
+    work.tokens.output += answer.output
+}
+
+fn Work.model(work: Work) -> Option<str> {
+    let best: Option<str> = .None
+    let most: u64 = 0
+    work.models.for_each { model, calls =>
+        if calls > most {
+            most = calls
+            best = .Some(model.clone())
+        }
+    }
+    best
+}
+
+fn Work.seconds(work: Work) -> Option<i64> {
+    let .Some(start) = work.start else { return .None }
+    let .Some(end) = work.end else { return .None }
+    .Some((end.ns - start.ns + 500_000_000) / 1_000_000_000)
+}
+
+priv fn between(text: str, open: str, close: str) -> Option<str> {
+    let .Ok(from) = try text.find(open) else { return .None }
+    let .Ok(to) = try text.find_from(close, from + open.len()) else { return .None }
+    .Some(text[from + open.len()..to].clone())
+}
+
+priv fn command_skill(text: str) -> str {
+    let name = (between(text, "<command-name>", "</command-name>") ?? "").replace("/", "")
+    if BUILT_IN.split(" ").contains(name) { "" } else { name }
+}
+
+fn Work.see(mut work: Work, entry: Entry) {
+    work.start = earlier(work.start, entry.at)
+    work.end = later(work.end, entry.at)
+    if is_same(entry.kind, "assistant") {
+        each_block(entry.content(), "tool_use") { _, block =>
+            let name = text_of(block, "name") ?? ""
+            if name != "Skill" { return add(mut work.tools, name, 1) }
+            if field_of(block, "input") is .Some(input) { work.add_skill(text_of(input, "skill") ?? "", "model") }
+        }
+    }
+    if is_same(entry.kind, "user") {
+        each_block(entry.content(), "tool_result") { _, block =>
+            if is_error(block) { work.errors.push(first(result_text(block), ERROR_LENGTH)) }
+        }
+        for text in texts(entry.content()) { work.add_skill(command_skill(text), "cli") }
+    }
+    let .Some(attachment) = field_of(entry.fields, "attachment") else { return }
+    if !is_type(attachment, "invoked_skills") { return }
+    let .Some(skills) = field_of(attachment, "skills") else { return }
+    while (skills.next_elem() ?? .None) is .Some(skill) { work.add_skill(text_of(skill, "name") ?? "", "attachment") }
+}
+
+@derive(std.Json)
+struct Report { duration_seconds: Option<i64>, api_calls: u64, model: Option<str>, tokens: Tokens, tools: Map<str, u64>, skills: Vec<Skill>, errors: Vec<str> }
+
+fn Work.report(work: Work) -> Report {
+    Report {
+        duration_seconds: work.seconds()
+        api_calls: work.calls
+        model: work.model()
+        tokens: work.tokens
+        tools: work.tools.clone()
+        skills: work.skills.clone()
+        errors: work.errors.clone()
+    }
+}

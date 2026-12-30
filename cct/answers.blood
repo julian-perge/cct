@@ -1,0 +1,51 @@
+namespace cct
+
+struct Answer {
+    line: u64
+    session: str
+    cwd: str
+    at: Option<std.time.Timestamp>
+    model: str
+    is_finished: bool
+    input: u64
+    output: u64
+    cache_5m: u64
+    cache_1h: u64
+    cache_read: u64
+}
+
+fn Answer.prompt_tokens(answer: Answer) -> u64 { answer.input + answer.cache_5m + answer.cache_1h + answer.cache_read }
+
+fn Answer.is_better(answer: Answer, other: Answer) -> bool {
+    if answer.is_finished != other.is_finished { answer.is_finished } else { answer.output > other.output }
+}
+
+priv fn answer_of(entry: Entry, message: std.json.Cursor) -> Option<Answer> {
+    let .Some(usage) = field_of(message, "usage") else { return .None }
+    let cache_writes = number_of(usage, "cache_creation_input_tokens") ?? 0
+    let cache_1h = if field_of(usage, "cache_creation") is .Some(split) { number_of(split, "ephemeral_1h_input_tokens") ?? 0 } else { 0 }
+    .Some(Answer {
+        line: entry.line
+        session: std.text.from_utf8_lossy(entry.session)
+        cwd: entry.text("cwd") ?? ""
+        at: entry.at
+        model: text_of(message, "model") ?? ""
+        is_finished: field_of(message, "stop_reason") is .Some(_)
+        input: number_of(usage, "input_tokens") ?? 0
+        output: number_of(usage, "output_tokens") ?? 0
+        cache_5m: cache_writes.saturating_sub(cache_1h)
+        cache_1h
+        cache_read: number_of(usage, "cache_read_input_tokens") ?? 0
+    })
+}
+
+struct Answers { by_id: Map<str, Answer> = Map.new() }
+
+fn Answers.see(mut answers: Answers, entry: Entry) {
+    if !is_same(entry.kind, "assistant") { return }
+    let .Some(message) = entry.message else { return }
+    let .Some(answer) = answer_of(entry, message) else { return }
+    let id = text_of(message, "id") ?? "line ${entry.line}"
+    if answers.by_id.get_view(id) is .Some(other) && !answer.is_better(other) { return }
+    answers.by_id.insert(id, answer)
+}

@@ -1,0 +1,38 @@
+namespace cct
+
+struct Filter {
+    session: str = ""
+    cwd: str = ""
+    has_subfolders: bool = false
+    since: Option<std.time.Timestamp> = .None
+    until: Option<std.time.Timestamp> = .None
+}
+
+priv fn escaped(text: str) -> str {
+    let json = std.json.encode(text)
+    json[1..json.len() - 1].clone()
+}
+
+fn Filter.wanted(filter: Filter, kinds: Vec<str>) -> Wanted {
+    let all: Vec<str> = []
+    if filter.session != "" { all.push(r#""sessionId":""#); all.push(filter.session.clone()) }
+    if filter.cwd != "" { all.push("\"cwd\":\"${filter.cwd}${if filter.has_subfolders { "" } else { "\"" }}") }
+    Wanted { any: ["\"type\":\"$kind\"" for kind in kinds], all }
+}
+
+fn Filter.takes(filter: Filter, entry: Entry) -> bool { filter.fits(entry.session, entry.cwd, entry.at) }
+
+fn Filter.takes_answer(filter: Filter, answer: Answer) -> bool { filter.fits(answer.session, escaped(answer.cwd), answer.at) }
+
+priv fn Filter.fits(filter: Filter, session: [u8], cwd: [u8], at: Option<std.time.Timestamp>) -> bool {
+    if filter.session != "" && !std.bytes.starts_with(session, filter.session) { return false }
+    if filter.cwd != "" && !is_same(cwd, filter.cwd) && !(filter.has_subfolders && is_inside(cwd, filter.cwd)) { return false }
+    if filter.since is .None && filter.until is .None { return true }
+    let .Some(moment) = at else { return false }
+    if filter.since is .Some(since) && moment.ns < since.ns { return false }
+    if filter.until is .Some(until) { moment.ns < until.ns } else { true }
+}
+
+priv fn is_inside(path: [u8], folder: [u8]) -> bool {
+    std.bytes.starts_with(path, folder) && path.len() > folder.len() && (path[folder.len()] == '/' || path[folder.len()] == '\\')
+}

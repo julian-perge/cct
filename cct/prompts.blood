@@ -1,0 +1,47 @@
+namespace cct
+
+const SOURCES: str = "typed queued suggestion_accepted"
+
+priv fn without_reminders(text: str) -> str {
+    let kept = ""
+    let from: u64 = 0
+    while (try text.find_from("<system-reminder>", from)) is .Ok(start) {
+        let .Ok(end) = try text.find_from("</system-reminder>", start) else { break }
+        kept.push(text[from..start])
+        from = end + "</system-reminder>".len()
+    }
+    kept.push(text[from..])
+    kept.trim()
+}
+
+struct Prompt { source: str, text: str }
+
+priv fn prompt_of(entry: Entry) -> Option<Prompt> {
+    if !is_same(entry.kind, "user") { return .None }
+    let .Some(source) = entry.text("promptSource") else { return .None }
+    if !SOURCES.split(" ").contains(source) { return .None }
+    .Some(Prompt { source, text: without_reminders(std.text.join(texts(entry.content()), "\n")) })
+}
+
+priv fn prompts_in(file: Transcript, filter: Filter, most: u64) -> Part<Newest> needs { std.sys.Fs } {
+    let found = Newest { most }
+    let faults: Vec<str> = []
+    let wanted = filter.wanted(["user"])
+    wanted.all.push(r#""promptSource":""#)
+    file.each(wanted, mut faults) { entry =>
+        if !filter.takes(entry) { return }
+        let .Some(at) = entry.at else { return }
+        let .Some(prompt) = prompt_of(entry) else { return }
+        found.add(Row {
+            at: at.ns, line: entry.line, path: file.path.clone(),
+            cells: [.Str(minute(at)), .Str(std.text.from_utf8_lossy(entry.session)), .Str(prompt.source.clone()), std.json.Value.from_u64(entry.line), .Str(prompt.text.clone()), .Str(file.path.clone())],
+        })
+    }
+    Part { found, faults }
+}
+
+priv fn prompts(files: Vec<Transcript>, filter: Filter, most: u64, mut faults: Vec<str>) -> Table needs { std.sys.Fs, std.tasks.Tasks } {
+    let rows = newest_rows(files, most, mut faults) { file => prompts_in(file, filter, most) }
+    rows.reverse()
+    newest_table(["ts_utc", "session_id", "source", "line", "prompt", "file_path"], move rows)
+}

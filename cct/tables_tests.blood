@@ -1,0 +1,61 @@
+namespace cct
+
+priv fn rows(query: str, more: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+    let lines = ask("sql|$query|--width|0$more")?.out.lines()
+    std.text.join(lines.slice(1, lines.len()), " / ")
+}
+
+test "a query reads the tables" {
+    provide { Quiet } {
+        stage()?
+        for (query, told) in [
+            ("SELECT count(*), sum(lines) FROM sessions", "2         19")
+            ("SELECT title FROM sessions ORDER BY started", "Add a login page / Beta cleanup")
+            ("SELECT count(*), count(at) FROM entries", "19        16")
+            ("SELECT line FROM entries WHERE subtype = 'compact_boundary'", "10")
+            ("SELECT source, prompt FROM prompts WHERE cwd = '/home/dev/alpha' ORDER BY at DESC LIMIT 1", "queued  Now add the logout button")
+            ("SELECT name, result, is_error FROM tool_calls ORDER BY at", "Read  port = 8080            0 / Bash  nothing to push        0 / Bash  no such folder         1 / Edit  The file was updated.  0")
+            ("SELECT input ->> '$$.command' FROM tool_calls WHERE name = 'Bash' ORDER BY line LIMIT 1", "git push --dry-run")
+            ("SELECT at, result_at FROM tool_calls WHERE name = 'Read'", "2026-11-01 10:00:06  2026-11-01 10:00:07")
+            ("SELECT count(*), sum(output_tokens), sum(cache_write_5m), round(sum(cost_usd), 3) FROM answers", "6         285                 1550                 0.039")
+            ("SELECT p.prompt FROM prompts p JOIN sessions s USING (file) WHERE s.title = 'Beta cleanup'", "Remove the unused helper in util.py. It's dead code.")
+        ] { assert rows(query, "")? == told }
+        assert rows("SELECT * FROM tool_calls WHERE name = 'Read'", "")?.contains("port = 8080")
+        assert ask("sql|SELECT name AS tool FROM tool_calls ORDER BY 1 LIMIT 1|--json")?.out == "{\"tool\": \"Bash\"}\n"
+    }
+}
+
+test "the filters choose the rows of a query" {
+    provide { Quiet } {
+        stage()?
+        for (table, more, count) in [
+            ("answers", "|--subagents", "8")
+            ("sessions", "|--subagents", "3")
+            ("sessions", "|--since|2026-11-02", "1")
+            ("sessions", "|--cwd|/home/dev/alpha", "1")
+            ("answers", "|--session|bbbb", "2")
+            ("tool_calls", "|--cwd|/home/dev/alpha", "3")
+            ("prompts", "|--since|2026-11-01T10:06", "2")
+            ("entries", "|--session|aaaa", "13")
+            ("entries", "|--cwd|/home/dev/beta", "4")
+        ] { assert rows("SELECT count(*) FROM $table", more)? == count }
+    }
+}
+
+test "the tables are shown without a query, and a wrong query says why" {
+    provide { Quiet } {
+        stage()?
+        let shown = ask("sql")?
+        assert shown.code == 0
+        for table in ["sessions", "entries", "prompts", "tool_calls", "answers"] { assert shown.out.contains("CREATE TABLE $table (") }
+        for (query, why) in [
+            ("SELEC 1", "does not work from character 1 on: SELEC 1")
+            ("SELECT nope FROM answers", "does not exist. `cct sql` alone shows the tables.")
+            ("SELECT 1 FROM nope", "does not exist")
+        ] {
+            let told = ask("sql|$query")?
+            assert told.code == 1 && told.out == "" && told.err.contains(why)
+        }
+        assert ask("sql|SELECT 1 FROM answers WHERE cost_usd > 9")?.err == "cct: no rows\n"
+    }
+}

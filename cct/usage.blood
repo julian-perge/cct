@@ -1,0 +1,120 @@
+namespace cct
+
+const DAY: i64 = 24 * 3600 * 1_000_000_000
+const MONTH_DAYS: f64 = 30.44
+const USAGE_COLUMNS: str = "model calls input_tokens cache_write_5m cache_write_1h cache_read output_tokens cost_usd"
+
+@derive(Copy)
+struct Spend { calls: u64 = 0, input: u64 = 0, cache_5m: u64 = 0, cache_1h: u64 = 0, cache_read: u64 = 0, output: u64 = 0, cost: f64 = 0.0 }
+
+struct Usage { by_model: Map<str, Spend> = Map.new(), first: Option<std.time.Timestamp> = .None, last: Option<std.time.Timestamp> = .None }
+
+fn Spend.join(mut spend: Spend, other: Spend) {
+    spend.calls += other.calls
+    spend.input += other.input
+    spend.cache_5m += other.cache_5m
+    spend.cache_1h += other.cache_1h
+    spend.cache_read += other.cache_read
+    spend.output += other.output
+    spend.cost += other.cost
+}
+
+fn Answer.spend(answer: Answer) -> Spend {
+    Spend { calls: 1, input: answer.input, cache_5m: answer.cache_5m, cache_1h: answer.cache_1h, cache_read: answer.cache_read, output: answer.output, cost: answer.cost() }
+}
+
+priv fn spend_more(mut by_model: Map<str, Spend>, model: str, spend: Spend) {
+    let joined = by_model.get_cloned(model) ?? Spend {}
+    joined.join(spend)
+    by_model.insert(model.clone(), joined)
+}
+
+priv fn usage_in(file: Transcript, filter: Filter) -> Part<Usage> needs { std.sys.Fs } {
+    let answers = Answers {}
+    let faults: Vec<str> = []
+    file.each(filter.wanted(["assistant"]), mut faults) { entry => answers.see(entry) }
+    let found = Usage {}
+    answers.by_id.for_each { _, answer =>
+        if answer.model == "" || answer.model == "<synthetic>" || !filter.takes_answer(answer) { return }
+        found.first = earlier(found.first, answer.at)
+        found.last = later(found.last, answer.at)
+        spend_more(mut found.by_model, answer.model, answer.spend())
+    }
+    Part { found, faults }
+}
+
+priv fn usage(files: Vec<Transcript>, filter: Filter, mut faults: Vec<str>) -> Usage needs { std.sys.Fs, std.tasks.Tasks } {
+    let all = Usage {}
+    for part in joined(std.tasks.par_map_dynamic(files, 1) { file => usage_in(file, filter) }, mut faults) {
+        all.first = earlier(all.first, part.first)
+        all.last = later(all.last, part.last)
+        part.by_model.for_each { model, spend => spend_more(mut all.by_model, model, spend) }
+    }
+    all.by_model.for_each { model, _ => if price_of(model) is .None { faults.push("no price for the model $model, so its cost is left out") } }
+    all
+}
+
+fn Usage.total(usage: Usage) -> Spend {
+    let total = Spend {}
+    usage.by_model.for_each { _, spend => total.join(spend) }
+    total
+}
+
+fn Usage.ranked(usage: Usage) -> Vec<(str, Spend)> {
+    let ranked = usage.by_model.entries()
+    ranked.sort_by { a, b => b.1.cost.cmp(a.1.cost).then(a.0.cmp(b.0)) }
+    ranked
+}
+
+fn Spend.counts(spend: Spend) -> Vec<u64> { [spend.calls, spend.input, spend.cache_5m, spend.cache_1h, spend.cache_read, spend.output] }
+
+fn Spend.hit_rate(spend: Spend) -> f64 {
+    let read = spend.input + spend.cache_5m + spend.cache_1h + spend.cache_read
+    if read == 0 { 0.0 } else { spend.cache_read.to_f64() / read.to_f64() }
+}
+
+fn Spend.fields(spend: Spend) -> str {
+    let names = USAGE_COLUMNS.split(" ")
+    let counts = spend.counts()
+    let fields: Vec<str> = ["\"${names[i + 1]}\": ${counts[i]}" for i in 0..counts.len()]
+    "${std.text.join(fields, ", ")}, \"cost_usd\": ${std.json.Value.from_f64(spend.cost).encode()}"
+}
+
+fn Usage.json(usage: Usage) -> str {
+    let models: Vec<str> = ["{\"model\": ${std.json.encode(ranked.0)}, ${ranked.1.fields()}}" for ranked in usage.ranked()]
+    let total = usage.total()
+    let window = "\"first_answer\": ${minute_or_null(usage.first).encode()}, \"last_answer\": ${minute_or_null(usage.last).encode()}"
+    "{\"by_model\": [${std.text.join(models, ", ")}], \"total\": {${total.fields()}, \"cache_hit_rate\": ${std.json.Value.from_f64(total.hit_rate()).encode()}, $window}}"
+}
+
+priv fn grouped(count: u64) -> str {
+    let digits = "$count"
+    let text = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { text.push(",") }
+        text.push(digits[i..i + 1])
+    }
+    text
+}
+
+priv fn dollars(cost: f64) -> str { std.text.fmt_f64_fixed(cost, 2) }
+
+priv fn spend_cells(name: str, spend: Spend) -> Vec<std.json.Value> {
+    let cells: Vec<std.json.Value> = [.Str(name.clone())]
+    for count in spend.counts() { cells.push(.Str(grouped(count))) }
+    cells.push(.Str(dollars(spend.cost)))
+    cells
+}
+
+fn Usage.text(usage: Usage) -> str {
+    let total = usage.total()
+    let rows = [spend_cells(ranked.0, ranked.1) for ranked in usage.ranked()]
+    rows.push(spend_cells("total", total))
+    let table = Table { columns: USAGE_COLUMNS.split(" "), rows }
+    let hit = "${std.text.fmt_f64_fixed(total.hit_rate() * 100.0, 1)} % of the input tokens came from the cache."
+    let .Some(first) = usage.first else { return "${table.text(0, false)}\n\n$hit" }
+    let last = usage.last ?? first
+    let months = (last.ns - first.ns).to_f64() / DAY.to_f64() / MONTH_DAYS
+    let monthly = if months < 1.0 { "" } else { "\n${dollars(total.cost / months)} dollars a month over ${std.text.fmt_f64_fixed(months, 1)} months." }
+    "${table.text(0, false)}\n\n$hit\nThe answers are from ${minute(first)} to ${minute(last)} UTC.$monthly"
+}

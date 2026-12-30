@@ -1,0 +1,143 @@
+namespace cct
+
+const HELP: str = """
+    Answers questions about Claude Code transcripts.
+
+    Usage: cct [options] <command> [options]
+
+    Commands:
+      find [DIR]    the project folders that hold the sessions of a working folder (default: here)
+      sessions      one line per session, newest first
+      prompts       the prompts that the user typed, without system reminders and
+                    slash commands, oldest first
+      tools         tool calls, newest first; --name, --match and --count select and count them
+      context       context peak, output tokens and compactions per session, newest first
+      grep REGEX    a regex search in the user text and the assistant text, newest first
+      sql QUERY     the rows of an SQL query over the transcripts, in the dialect of SQLite;
+                    without QUERY, the tables and their columns
+      report usage  tokens and cost by model, subagents included
+      extract sessions
+                    every turn of the sessions as one JSON document: prompt, tools, skills,
+                    errors, tokens and subagents
+
+    Options, before or after the command:
+      --input-dir DIR   another projects folder (default: ~/.claude/projects)
+
+    Options of all commands but report and extract:
+      --subagents       include the subagent transcripts
+      --session PREFIX  only the session whose id starts with PREFIX (also for extract)
+      --cwd DIR         only entries that were written in the working folder DIR
+      --since DATE      only entries from DATE on (UTC, 2026-12-07 or 2026-12-07T14:30)
+      --limit N         at most N rows (default 20, 0 for all; --count shows all)
+      --json            one JSON object per row, with the full text and the file path
+                        (for report usage: one JSON object)
+      --width N         cut a table cell after N characters (default 100, 0 for no cut)
+
+    Options of report and extract:
+      --project DIR     the entries of the working folder DIR and the folders below it
+                        (default: here)
+      --no-subdirs      leave out the folders below it
+      --all             every working folder
+      --from DATE       only entries from DATE on (UTC)
+      --to DATE         only entries up to the end of the day DATE (UTC)
+
+    Examples:
+      cct sessions --cwd ~/code/app
+      cct prompts --session 1b2c3d4e
+      cct tools --name Bash --match 'git\\s+push' --since 2026-12-01
+      cct tools --session 1b2c3d4e --count
+      cct context --session 1b2c3d4e
+      cct grep -i 'rate limit' --role assistant
+      cct report usage --all --from 2026-12-01
+
+    All times are UTC. A session id is cut to 8 characters in a table, except by `sessions`.
+    cct reads the transcripts at each question, so an answer is never old. A line that is not
+    JSON is left out and named on stderr. A file that was last written before --since, or
+    before the oldest row that fits in the limit, is not read.
+    """
+
+priv fn table_for(options: Options, files: Vec<Transcript>, filter: Filter, input_dir: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Problem } {
+    let most = options.most()
+    match options.command() {
+        "find" => find(files, filter, input_dir, most, mut faults),
+        "sessions" => sessions(files, filter, most, options.subagents, mut faults),
+        "prompts" => prompts(files, filter, most, mut faults),
+        "context" => context(files, filter, most, mut faults),
+        "tools" => {
+            let input = if options.pattern is .Some(text) { Option<regex.Matcher>.Some(pattern(text)?) } else { Option<regex.Matcher>.None }
+            let wanted = ToolFilter { name: options.name.clone() ?? "", input }
+            if options.count { tool_counts(files, filter, wanted, most, mut faults) } else { tools(files, filter, wanted, most, mut faults) }
+        }
+        "sql" => sql(files, input_dir, filter, options.operands()[0], mut faults)?,
+        _ => grep(files, filter, search(options.operands()[0], options.ignore_case, options.role ?? "")?, most, mut faults),
+    }
+}
+
+priv fn date(option: str, given: Option<str>) -> Option<std.time.Timestamp> fails { Problem } {
+    let .Some(text) = given else { return .None }
+    let .Some(at) = moment(text) else { fail problem("$option $text is not a date. Write 2026-12-07 or 2026-12-07T14:30.") }
+    .Some(at)
+}
+
+priv fn end_of_day(given: Option<str>) -> Option<std.time.Timestamp> fails { Problem } {
+    let .Some(at) = date("--to", given)? else { return .None }
+    .Some(if (given ?? "").len() > 10 { at } else { std.time.Timestamp { ns: at.ns + DAY } })
+}
+
+priv fn filter_of(options: Options, folder: str) -> Filter fails { Problem } {
+    Filter {
+        session: options.session.clone() ?? ""
+        cwd: escaped(folder)
+        has_subfolders: options.words[0] == "report" || options.words[0] == "extract"
+        since: if options.since is .Some(_) { date("--since", options.since)? } else { date("--from", options.from)? }
+        until: end_of_day(options.to)?
+    }
+}
+
+priv fn note(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$NAME: $text") }
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { Problem } {
+    let _ = std.sys.Stdio.write_out_or_broken_pipe("$text\n") catch { std.sys.IoError { kind, .. } => fail problem("cannot write to stdout: ${kind.message()}") }
+}
+
+priv fn answer(options: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Problem } {
+    let command = options.command()
+    if command == "sql" && options.operands().is_empty() { return say(SCHEMA.trim())? }
+    let folder = working_folder(options.folder())?
+    let filter = filter_of(options, folder)?
+    if options.no_subdirs { filter.has_subfolders = false }
+    let input_dir = resolved(options.input_dir)?
+    let files = transcripts(input_dir, options.subagents || command == "report usage", filter.since)?
+    let faults: Vec<str> = []
+    if command == "report usage" {
+        let usage = usage(files, filter, mut faults)
+        for fault in faults { note(fault) }
+        if usage.by_model.len() == 0 { return note("no answers of a model") }
+        return say(if options.json { usage.json() } else { usage.text() })?
+    }
+    if command == "extract sessions" {
+        let text = extract(files, filter, folder, mut faults)
+        for fault in faults { note(fault) }
+        return say(text)?
+    }
+    let table = table_for(options, files, filter, input_dir, mut faults)?
+    for fault in faults { note(fault) }
+    if table.rows.is_empty() { return note("no rows") }
+    say(if options.json { table.json() } else { table.text((options.width ?? DEFAULT_WIDTH).to_u64(), command != "sessions" && command != "sql") })?
+    if command != "sql" && table.rows.len() == options.most() { note("${table.rows.len()} rows, the limit. Raise it with --limit.") }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let is_asked = args.contains("-h") || args.contains("--help")
+    try {
+        if is_asked || args.is_empty() {
+            say(HELP)?
+            return if is_asked { 0 } else { 2 }
+        }
+        answer(options(args)?)?
+        0
+    } catch {
+        Misuse { why } => { note("$why\nRun `$NAME --help`."); 2 }
+        Problem { why } => { note(why); 1 }
+    }
+}

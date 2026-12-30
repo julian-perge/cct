@@ -1,0 +1,5 @@
+namespace cct
+
+struct Problem { why: str }
+
+priv fn problem(why: str) -> Problem { Problem { why: why.clone() } }

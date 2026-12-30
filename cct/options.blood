@@ -1,0 +1,128 @@
+namespace cct
+
+const NAME: str = "cct"
+const COMMANDS: str = "find, sessions, prompts, tools, context, grep, sql, report usage, extract sessions"
+const DEFAULT_ROWS: i64 = 20
+const DEFAULT_WIDTH: i64 = 100
+const SCOPE_OPTIONS: str = "--input-dir --project --all --no-subdirs --from --to"
+const ROW_OPTIONS: str = "--input-dir --subagents --session --cwd --since --limit --json --width"
+
+@derive(cli.Command)
+struct Options {
+    @cli.Command(last_wins: true, default: "~/.claude/projects")
+    input_dir: str
+    subagents: bool
+    @cli.Command(last_wins: true)
+    session: Option<str>
+    @cli.Command(last_wins: true)
+    cwd: Option<str>
+    @cli.Command(last_wins: true)
+    since: Option<str>
+    @cli.Command(last_wins: true)
+    limit: Option<i64>
+    json: bool
+    @cli.Command(last_wins: true)
+    width: Option<i64>
+    @cli.Command(last_wins: true)
+    name: Option<str>
+    @cli.Command(last_wins: true, long: "match")
+    pattern: Option<str>
+    count: bool
+    @cli.Command(short: "i")
+    ignore_case: bool
+    @cli.Command(last_wins: true)
+    role: Option<str>
+    @cli.Command(last_wins: true)
+    project: Option<str>
+    all: bool
+    no_subdirs: bool
+    @cli.Command(last_wins: true)
+    from: Option<str>
+    @cli.Command(last_wins: true)
+    to: Option<str>
+    @cli.Command(positional: true)
+    words: Vec<str>
+}
+
+struct Misuse { why: str }
+
+priv fn misuse(why: str) -> Misuse { Misuse { why: why.clone() } }
+
+priv fn options(args: Vec<str>) -> Options fails { Misuse } {
+    let spec = cli.with_error_style(cli.describe<Options>(NAME), .Compact { prefix: "" })
+    let options = cli.parse_spec<Options>(move spec, args) catch { usage => fail misuse(usage.message.trim()) }
+    options.check()?
+    options
+}
+
+fn Options.command(options: Options) -> str {
+    let first = options.words.get_cloned(0) ?? ""
+    if first != "report" && first != "extract" { return first }
+    std.text.join(options.words.slice(0, std.num.min(2, options.words.len())), " ")
+}
+
+fn Options.operands(options: Options) -> Vec<str> {
+    let from = options.command().split(" ").len()
+    options.words.slice(std.num.min(from, options.words.len()), options.words.len())
+}
+
+priv fn accepted(command: str) -> str {
+    match command {
+        "tools" => "$ROW_OPTIONS --name --match --count",
+        "grep" => "$ROW_OPTIONS --ignore-case --role",
+        "sql" => "--input-dir --subagents --session --cwd --since --json --width",
+        "report usage" => "$SCOPE_OPTIONS --json",
+        "extract sessions" => "$SCOPE_OPTIONS --session",
+        _ => ROW_OPTIONS,
+    }
+}
+
+fn Options.given(options: Options) -> Vec<str> {
+    let all = [
+        ("--subagents", options.subagents)
+        ("--session", options.session is .Some(_))
+        ("--cwd", options.cwd is .Some(_))
+        ("--since", options.since is .Some(_))
+        ("--limit", options.limit is .Some(_))
+        ("--json", options.json)
+        ("--width", options.width is .Some(_))
+        ("--name", options.name is .Some(_))
+        ("--match", options.pattern is .Some(_))
+        ("--count", options.count)
+        ("--ignore-case", options.ignore_case)
+        ("--role", options.role is .Some(_))
+        ("--project", options.project is .Some(_))
+        ("--all", options.all)
+        ("--no-subdirs", options.no_subdirs)
+        ("--from", options.from is .Some(_))
+        ("--to", options.to is .Some(_))
+    ]
+    [option.0.clone() for option in all if option.1]
+}
+
+fn Options.check(options: Options) fails { Misuse } {
+    let command = options.command()
+    if command == "" { fail misuse("name a command: $COMMANDS") }
+    if !COMMANDS.split(", ").contains(command) { fail misuse("'$command' is not a command. Choose from $COMMANDS.") }
+    let taken = accepted(command).split(" ")
+    for option in options.given() { if !taken.contains(option) { fail misuse("$option does not belong to $command, which takes ${accepted(command)}") } }
+    let operands = options.operands()
+    if command == "grep" && operands.is_empty() { fail misuse("grep needs a REGEX") }
+    let most: u64 = if command == "find" || command == "grep" || command == "sql" { 1 } else { 0 }
+    if operands.len() > most { fail misuse("unrecognized arguments: ${std.text.join(operands.slice(most, operands.len()), " ")}") }
+    if command == "find" && !operands.is_empty() && options.cwd is .Some(_) { fail misuse("name the working folder once: as DIR or with --cwd") }
+    if options.all && (options.project is .Some(_) || options.no_subdirs) { fail misuse("--all takes neither --project nor --no-subdirs") }
+    if options.role is .Some(role) && role != "user" && role != "assistant" { fail misuse("--role takes user or assistant") }
+    if (options.limit ?? 0) < 0 { fail misuse("--limit takes 0 or a positive number") }
+    if (options.width ?? 0) < 0 { fail misuse("--width takes 0 or a positive number") }
+}
+
+fn Options.most(options: Options) -> u64 { (options.limit ?? (if options.count { 0 } else { DEFAULT_ROWS })).to_u64() }
+
+fn Options.folder(options: Options) -> str {
+    match options.command() {
+        "find" => options.operands().get_cloned(0) ?? (options.cwd.clone() ?? "."),
+        "report usage" | "extract sessions" => if options.all { "" } else { options.project.clone() ?? "." },
+        _ => options.cwd.clone() ?? "",
+    }
+}

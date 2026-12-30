@@ -1,0 +1,84 @@
+namespace cct
+
+struct Entry {
+    line: u64
+    kind: [u8] = ""
+    subtype: [u8] = ""
+    session: [u8] = ""
+    cwd: [u8] = ""
+    at: Option<std.time.Timestamp> = .None
+    message: Option<std.json.Cursor> = .None
+    fields: std.json.Cursor
+}
+
+priv fn is_same(a: [u8], b: [u8]) -> bool { std.slice.eq(a, b) }
+
+priv fn raw(value: std.json.Cursor) -> [u8] { value.as_str_raw() ?? "" }
+
+priv fn with_entry(line: u64, text: [u8], see: Entry -> ()) fails { std.json.Bad } {
+    let fields = std.json.Cursor.new(text)
+    let entry = Entry { line, fields }
+    let has_uuid = false
+    let written: [u8] = ""
+    let rest = fields
+    while rest.next_field()? is .Some(field) {
+        if field.key_raw == b"type" { entry.kind = raw(field.value) }
+        else if field.key_raw == b"subtype" { entry.subtype = raw(field.value) }
+        else if field.key_raw == b"sessionId" { entry.session = raw(field.value) }
+        else if field.key_raw == b"cwd" { entry.cwd = raw(field.value) }
+        else if field.key_raw == b"timestamp" { written = raw(field.value) }
+        else if field.key_raw == b"uuid" { has_uuid = true }
+        else if field.key_raw == b"message" { entry.message = .Some(field.value) }
+    }
+    let end = std.json.skip_ws(text, rest.offset())
+    if end < text.len() { fail std.json.Bad { at: end, field: .None, expected: "the end of the line", found: .Other } }
+    if has_uuid { entry.at = (try std.time.parse_rfc3339(std.text.from_utf8_lossy(written))).ok() }
+    see(entry)
+}
+
+fn Entry.text(entry: Entry, key: str) -> Option<str> { text_of(entry.fields, key) }
+
+fn Entry.content(entry: Entry) -> Option<std.json.Cursor> {
+    let .Some(message) = entry.message else { return .None }
+    field_of(message, "content")
+}
+
+priv fn field_of(object: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    if (try object.opt_field(key)) is .Ok(found) { found } else { .None }
+}
+
+priv fn text_of(object: std.json.Cursor, key: str) -> Option<str> {
+    let .Some(value) = field_of(object, key) else { return .None }
+    (try value.as_str()).ok()
+}
+
+priv fn number_of(object: std.json.Cursor, key: str) -> Option<u64> {
+    let .Some(value) = field_of(object, key) else { return .None }
+    (try value.as_u64()).ok()
+}
+
+priv fn is_type(block: std.json.Cursor, kind: str) -> bool {
+    if field_of(block, "type") is .Some(value) { is_same(raw(value), kind) } else { false }
+}
+
+priv fn each_block(content: Option<std.json.Cursor>, kind: str, see: (u64, std.json.Cursor) -> ()) {
+    let .Some(blocks) = content else { return }
+    let position: u64 = 0
+    while (blocks.next_elem() ?? .None) is .Some(block) {
+        if is_type(block, kind) { see(position, block) }
+        position += 1
+    }
+}
+
+priv fn texts(content: Option<std.json.Cursor>) -> Vec<str> {
+    if content is .Some(whole) && (try whole.as_str()) is .Ok(text) { return [text] }
+    let all: Vec<str> = []
+    each_block(content, "text") { _, block => if text_of(block, "text") is .Some(text) { all.push(text) } }
+    all
+}
+
+priv fn raw_json(value: std.json.Cursor) -> [u8] { value.raw() ?? "" }
+
+priv fn result_text(block: std.json.Cursor) -> str { std.text.join(texts(field_of(block, "content")), "\n") }
+
+priv fn is_error(block: std.json.Cursor) -> bool { (block.opt_bool("is_error") ?? .None) == .Some(true) }

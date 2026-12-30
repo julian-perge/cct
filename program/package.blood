@@ -1,0 +1,8 @@
+Package {
+    name: "program"
+    entry: "program.main"
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [Dep { name: "cct", caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio] }]
+    // Without this, a program needs VCRUNTIME140.dll, which Windows does not come with (https://github.com/anomalyco/blood/issues/1470).
+    ffi: Ffi { windows: Link { libs: ["libvcruntime"] } }
+}

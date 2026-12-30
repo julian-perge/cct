@@ -1,0 +1,242 @@
+namespace cct
+
+const SCHEMA: str = """
+    CREATE TABLE sessions (      -- one row for each transcript file
+        file INTEGER PRIMARY KEY,
+        path TEXT,
+        project_folder TEXT,
+        is_subagent INTEGER,     -- 1 only with --subagents
+        session_id TEXT,         -- a subagent has the id of the session that started it
+        started TEXT,            -- all times are UTC, such as 2026-12-07 14:30:05
+        ended TEXT,
+        lines INTEGER,
+        cwd TEXT,
+        title TEXT
+    );
+    CREATE TABLE entries (       -- one row for each line of a transcript
+        file INTEGER,
+        line INTEGER,
+        session_id TEXT,
+        at TEXT,
+        cwd TEXT,
+        type TEXT,
+        subtype TEXT             -- compact_boundary marks a compaction
+    );
+    CREATE TABLE prompts (       -- what the user typed
+        file INTEGER,
+        line INTEGER,
+        session_id TEXT,
+        at TEXT,
+        cwd TEXT,
+        source TEXT,             -- typed, queued or suggestion_accepted
+        prompt TEXT
+    );
+    CREATE TABLE tool_calls (
+        file INTEGER,
+        line INTEGER,
+        session_id TEXT,
+        at TEXT,
+        cwd TEXT,
+        name TEXT,
+        input TEXT,              -- JSON, such as input ->> '$$.command' for Bash
+        result TEXT,             -- NULL when the transcript has none
+        result_at TEXT,
+        is_error INTEGER
+    );
+    CREATE TABLE answers (       -- one row for each answer of the API, which is what it bills
+        file INTEGER,
+        line INTEGER,
+        session_id TEXT,
+        at TEXT,
+        cwd TEXT,
+        model TEXT,
+        input_tokens INTEGER,    -- without the tokens of the cache
+        cache_write_5m INTEGER,
+        cache_write_1h INTEGER,
+        cache_read INTEGER,
+        output_tokens INTEGER,
+        cost_usd REAL
+    );
+    """
+const FILES_AT_ONCE: u64 = 48
+const ROWS_AT_ONCE: u64 = 500
+
+@derive(Copy)
+struct Needs { sessions: bool, entries: bool, prompts: bool, tool_calls: bool, answers: bool, texts: bool }
+
+struct Rows {
+    sessions: Vec<bsqlite.OwnedVal> = []
+    entries: Vec<bsqlite.OwnedVal> = []
+    prompts: Vec<bsqlite.OwnedVal> = []
+    tool_calls: Vec<bsqlite.OwnedVal> = []
+    answers: Vec<bsqlite.OwnedVal> = []
+}
+
+struct Call { place: Vec<bsqlite.OwnedVal>, id: str, name: str, input: bsqlite.OwnedVal }
+
+struct Result { at: Option<std.time.Timestamp>, is_error: bool, text: bsqlite.OwnedVal }
+
+priv fn needs_of(query: str) -> Needs {
+    let words = std.text.lower(query)
+    let has_all = words.replace(" ", "").replace("count(*)", "").contains("*")
+    Needs {
+        sessions: words.contains("sessions")
+        entries: words.contains("entries")
+        prompts: words.contains("prompts")
+        tool_calls: words.contains("tool_calls")
+        answers: words.contains("answers")
+        texts: has_all || words.contains("input") || words.contains("result")
+    }
+}
+
+fn Needs.wanted(needs: Needs, filter: Filter) -> Wanted {
+    if needs.sessions { return Wanted {} }
+    if needs.entries { return filter.wanted([]) }
+    let kinds: Vec<str> = []
+    if needs.prompts || needs.tool_calls { kinds.push("user") }
+    if needs.answers || needs.tool_calls { kinds.push("assistant") }
+    filter.wanted(kinds)
+}
+
+priv fn whole(count: u64) -> bsqlite.OwnedVal { .Int(count.to_i64()) }
+
+priv fn text_or_null(text: str) -> bsqlite.OwnedVal { if text == "" { .Null } else { bsqlite.OwnedVal.text(text) } }
+
+priv fn second(at: Option<std.time.Timestamp>) -> bsqlite.OwnedVal {
+    if at is .Some(moment) { bsqlite.OwnedVal.text(std.time.format_civil(std.time.utc(moment), "%F %T")) } else { .Null }
+}
+
+priv fn place(number: u64, line: u64, session: str, at: Option<std.time.Timestamp>, cwd: str) -> Vec<bsqlite.OwnedVal> {
+    [whole(number), whole(line), text_or_null(session), second(at), text_or_null(cwd)]
+}
+
+fn Entry.place(entry: Entry, number: u64) -> Vec<bsqlite.OwnedVal> {
+    place(number, entry.line, std.text.from_utf8_lossy(entry.session), entry.at, entry.text("cwd") ?? "")
+}
+
+fn Session.values(session: Session, file: Transcript, number: u64, input_dir: str) -> Vec<bsqlite.OwnedVal> {
+    [
+        whole(number)
+        bsqlite.OwnedVal.text(file.path)
+        bsqlite.OwnedVal.text(project_folder(input_dir, file.path))
+        bsqlite.OwnedVal.bool(file.is_subagent)
+        text_or_null(session.id)
+        second(session.start)
+        second(session.end)
+        whole(session.entries)
+        text_or_null(session.cwd)
+        text_or_null(session.title())
+    ]
+}
+
+fn Answer.values(answer: Answer, number: u64) -> Vec<bsqlite.OwnedVal> {
+    let values = place(number, answer.line, answer.session, answer.at, answer.cwd)
+    values.append_move([
+        text_or_null(answer.model)
+        whole(answer.input)
+        whole(answer.cache_5m)
+        whole(answer.cache_1h)
+        whole(answer.cache_read)
+        whole(answer.output)
+        .Real(answer.cost())
+    ])
+    values
+}
+
+fn Rows.see_calls(mut rows: Rows, entry: Entry, number: u64, needs: Needs, mut calls: Vec<Call>, mut results: Map<str, Result>) {
+    each_block(entry.content(), "tool_use") { _, block =>
+        let input: bsqlite.OwnedVal = if needs.texts && field_of(block, "input") is .Some(value) { bsqlite.OwnedVal.text(std.text.from_utf8_lossy(raw_json(value))) } else { .Null }
+        calls.push(Call { place: entry.place(number), id: text_of(block, "id") ?? "", name: text_of(block, "name") ?? "", input })
+    }
+    each_block(entry.content(), "tool_result") { _, block =>
+        let text: bsqlite.OwnedVal = if needs.texts { bsqlite.OwnedVal.text(result_text(block)) } else { .Null }
+        results.insert(text_of(block, "tool_use_id") ?? "", Result { at: entry.at, is_error: is_error(block), text })
+    }
+}
+
+priv fn rows_in(file: Transcript, number: u64, input_dir: str, filter: Filter, needs: Needs) -> Part<Rows> needs { std.sys.Fs } {
+    let rows = Rows {}
+    let faults: Vec<str> = []
+    let session = Session {}
+    let answers = Answers {}
+    let calls: Vec<Call> = []
+    let results: Map<str, Result> = Map.new()
+    file.each(needs.wanted(filter), mut faults) { entry =>
+        if needs.sessions { session.see(entry, filter) }
+        if needs.answers { answers.see(entry) }
+        if needs.tool_calls && is_same(entry.kind, "user") { rows.see_calls(entry, number, needs, mut calls, mut results) }
+        if !filter.takes(entry) { return }
+        if needs.tool_calls && is_same(entry.kind, "assistant") { rows.see_calls(entry, number, needs, mut calls, mut results) }
+        if needs.entries {
+            rows.entries.append_move(entry.place(number))
+            rows.entries.append_move([text_or_null(std.text.from_utf8_lossy(entry.kind)), text_or_null(std.text.from_utf8_lossy(entry.subtype))])
+        }
+        if needs.prompts && prompt_of(entry) is .Some(prompt) {
+            rows.prompts.append_move(entry.place(number))
+            rows.prompts.append_move([bsqlite.OwnedVal.text(prompt.source), bsqlite.OwnedVal.text(prompt.text)])
+        }
+    }
+    if session.is_taken && session.end is .Some(_) { rows.sessions = session.values(file, number, input_dir) }
+    answers.by_id.for_each { _, answer => if filter.takes_answer(answer) { rows.answers.append_move(answer.values(number)) } }
+    for call in move calls {
+        let result = results.lookup(call.id) ?? Result { at: .None, is_error: false, text: .Null }
+        rows.tool_calls.append_move(call.place)
+        rows.tool_calls.append_move([bsqlite.OwnedVal.text(call.name), call.input, result.text, second(result.at), bsqlite.OwnedVal.bool(result.is_error)])
+    }
+    Part { found: rows, faults }
+}
+
+priv fn insert(mut db: bsqlite.Database, table: str, columns: u64, values: Vec<bsqlite.OwnedVal>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let row = "(${std.text.join(["?" for _ in 0..columns], ", ")})"
+    let from: u64 = 0
+    while from < values.len() {
+        let to = std.num.min(from + ROWS_AT_ONCE * columns, values.len())
+        let _ = db.exec_params("INSERT INTO $table VALUES ${std.text.join([row.clone() for _ in 0..(to - from) / columns], ", ")}", values.view_of()[from..to])?
+        from = to
+    }
+}
+
+priv fn fill(mut db: bsqlite.Database, files: Vec<Transcript>, input_dir: str, filter: Filter, needs: Needs, mut faults: Vec<str>) needs { std.sys.Fs, std.tasks.Tasks } fails { bsqlite.Error } {
+    let _ = db.exec("BEGIN")?
+    let from: u64 = 0
+    while from < files.len() {
+        let numbers = [i for i in from..std.num.min(from + FILES_AT_ONCE, files.len())]
+        for rows in joined(std.tasks.par_map_dynamic(numbers, 1) { number => rows_in(files[number], number + 1, input_dir, filter, needs) }, mut faults) {
+            insert(mut db, "sessions", 10, rows.sessions)?
+            insert(mut db, "entries", 7, rows.entries)?
+            insert(mut db, "prompts", 7, rows.prompts)?
+            insert(mut db, "tool_calls", 10, rows.tool_calls)?
+            insert(mut db, "answers", 12, rows.answers)?
+        }
+        from += FILES_AT_ONCE
+    }
+    let _ = db.exec("COMMIT")?
+}
+
+priv fn value(from: bsqlite.OwnedVal) -> std.json.Value {
+    match from {
+        .Null => .Null,
+        .Int(number) => std.json.Value.from_i64(number),
+        .Real(number) => std.json.Value.from_f64(number),
+        .Text(bytes) | .Blob(bytes) => .Str(std.text.from_utf8_lossy(bytes)),
+    }
+}
+
+priv fn queried(files: Vec<Transcript>, input_dir: str, filter: Filter, query: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_memory_rw()?
+    defer bsqlite.Database.close(move db)
+    db.set_clock_wall_ns(std.sys.Clock.wall().ns)
+    let _ = db.exec(SCHEMA)?
+    let _ = db.query(query)?
+    fill(mut db, files, input_dir, filter, needs_of(query), mut faults)?
+    let found = db.query(query)?
+    Table { columns: [column.name.clone() for column in found.columns], rows: [[value(cell) for cell in row.vals] for row in found.rows] }
+}
+
+priv fn sql(files: Vec<Transcript>, input_dir: str, filter: Filter, query: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Problem } {
+    queried(files, input_dir, filter, query, mut faults) catch {
+        bsqlite.Error.Sql { at } => fail problem("the query does not work from character ${at + 1} on: ${query[std.num.min(at, query.len())..]}")
+        bsqlite.Error.NotFound => fail problem("the query names a table, a column or a function that does not exist. `$NAME sql` alone shows the tables.")
+        fault => fail problem("the query failed: ${bsqlite.error_text(fault)}. `$NAME sql` alone shows the tables.")
+    }
+}

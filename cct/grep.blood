@@ -1,0 +1,37 @@
+namespace cct
+
+struct Search { text: regex.Matcher, hit: regex.Matcher, role: str }
+
+priv fn pattern(text: str) -> regex.Matcher fails { Problem } {
+    regex.Matcher.compile(text, regex.CompileOptions { budget: .Runtime }) catch { regex.Refused { why, .. } => fail problem("the regex $text does not work: $why") }
+}
+
+priv fn search(text: str, ignores_case: bool, role: str) -> Search fails { Problem } {
+    let flags = if ignores_case { "(?i)" } else { "" }
+    Search { text: pattern("$flags$text")?, hit: pattern("$flags.{0,60}(?:$text).{0,60}")?, role: role.clone() }
+}
+
+priv fn hits_in(file: Transcript, filter: Filter, search: Search, most: u64) -> Part<Newest> needs { std.sys.Fs } {
+    let found = Newest { most }
+    let faults: Vec<str> = []
+    let roles: Vec<str> = if search.role == "" { ["user", "assistant"] } else { [search.role.clone()] }
+    file.each(filter.wanted(roles), mut faults) { entry =>
+        let role = std.text.from_utf8_lossy(entry.kind)
+        if !roles.contains(role) || !filter.takes(entry) { return }
+        let .Some(at) = entry.at else { return }
+        for text in texts(entry.content()) {
+            if !regex.is_match(search.text, text) { continue }
+            let .Some(span) = regex.find(search.hit, text) else { continue }
+            found.add(Row {
+                at: at.ns, line: entry.line, path: file.path.clone(),
+                cells: [.Str(minute(at)), .Str(std.text.from_utf8_lossy(entry.session)), .Str(role.clone()), std.json.Value.from_u64(entry.line), .Str(text[span.lo..span.hi].clone()), .Str(file.path.clone())],
+            })
+        }
+    }
+    Part { found, faults }
+}
+
+priv fn grep(files: Vec<Transcript>, filter: Filter, search: Search, most: u64, mut faults: Vec<str>) -> Table needs { std.sys.Fs, std.tasks.Tasks } {
+    let rows = newest_rows(files, most, mut faults) { file => hits_in(file, filter, search, most) }
+    newest_table(["ts_utc", "session_id", "role", "line", "hit", "file_path"], move rows)
+}

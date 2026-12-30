@@ -1,0 +1,106 @@
+namespace cct
+
+const NOT_TYPED: [str; 7] = ["<local-command", "<command-name>", "<command-message>", "<task-notification>", "<bash-input>", "<bash-stdout>", "<teammate-message"]
+const NEAR: u64 = 30
+const AGENT_ID: Option<regex.Matcher> = (try regex.Matcher.compile(r#"agentId:\s*([^\s."\\]+)"#, regex.CompileOptions {})).ok()
+
+struct Launch { line: u64, tool_use: str, description: str }
+
+struct Turn { line: u64, uuid: str, written: str, prompt: str, is_interrupted: bool = false, work: Work = Work {}, launches: Vec<Launch> = [] }
+
+struct Mention { line: u64, agent: str }
+
+struct Reading {
+    slug: str = ""
+    version: str = ""
+    branch: str = ""
+    id: str = ""
+    is_continuation: bool = false
+    has_text: bool = false
+    start: str = ""
+    end: str = ""
+    turns: Vec<Turn> = []
+    answers: Answers = Answers {}
+    agent_of: Map<str, str> = Map.new()
+    mentions: Vec<Mention> = []
+    done_in: Map<str, u64> = Map.new()
+}
+
+priv fn agent_id(text: str) -> Option<str> {
+    let .Some(pattern) = AGENT_ID else { return .None }
+    let .Some(found) = pattern.captures(text) else { return .None }
+    found.text(text, 1)
+}
+
+priv fn largest(mut text: str, other: Option<str>) {
+    if other is .Some(value) && value > text { text = value.clone() }
+}
+
+priv fn starts_turn(content: Option<std.json.Cursor>) -> Option<str> {
+    let .Some(whole) = content else { return .None }
+    let .Ok(text) = try whole.as_str() else { return .None }
+    for start in NOT_TYPED { if text.starts_with(start) { return .None } }
+    .Some(text)
+}
+
+fn Reading.see_user(mut reading: Reading, entry: Entry) {
+    let content = entry.content()
+    let said = texts(content)
+    if !reading.has_text { reading.is_continuation = said.any({ text => text.contains("continued from a previous conversation") }) }
+    reading.has_text = reading.has_text || !said.is_empty()
+    if starts_turn(content) is .Some(prompt) {
+        reading.turns.push(Turn { line: entry.line, uuid: entry.text("uuid") ?? "", written: entry.text("timestamp") ?? "", prompt })
+    }
+    for text in said {
+        if agent_id(text) is .Some(agent) { reading.mentions.push(Mention { line: entry.line, agent }) }
+        if between(text, "<task-id>", "</task-id>") is .Some(agent) && !reading.turns.is_empty() && !reading.done_in.contains(agent) {
+            reading.done_in.insert(agent, reading.turns.len() - 1)
+        }
+    }
+    each_block(content, "tool_result") { _, block =>
+        let .Some(agent) = agent_id(result_text(block)) else { return }
+        reading.agent_of.insert(text_of(block, "tool_use_id") ?? "", agent)
+    }
+    if reading.turns.is_empty() { return }
+    let last = reading.turns.len() - 1
+    if said.any({ text => text.starts_with("[Request interrupted") }) { reading.turns[last].is_interrupted = true }
+}
+
+fn Reading.see(mut reading: Reading, entry: Entry) {
+    if reading.id == "" { reading.id = std.text.from_utf8_lossy(entry.session) }
+    if entry.at is .None { return }
+    largest(mut reading.slug, entry.text("slug"))
+    largest(mut reading.version, entry.text("version"))
+    largest(mut reading.branch, entry.text("gitBranch"))
+    let written = entry.text("timestamp") ?? ""
+    if reading.start == "" || written < reading.start { reading.start = written.clone() }
+    if written > reading.end { reading.end = written }
+    if is_same(entry.kind, "user") { reading.see_user(entry) }
+    reading.answers.see(entry)
+    if reading.turns.is_empty() { return }
+    let last = reading.turns.len() - 1
+    reading.turns[last].work.see(entry)
+    if !is_same(entry.kind, "assistant") { return }
+    each_block(entry.content(), "tool_use") { _, block =>
+        if text_of(block, "name") != .Some("Agent") { return }
+        let description = if field_of(block, "input") is .Some(input) { text_of(input, "description") ?? "" } else { "" }
+        reading.turns[last].launches.push(Launch { line: entry.line, tool_use: text_of(block, "id") ?? "", description })
+    }
+}
+
+fn Reading.settle(mut reading: Reading) {
+    let answers = reading.answers.by_id.values()
+    answers.sort_by { a, b => a.line.cmp(b.line) }
+    for answer in answers {
+        let after = reading.turns.find_index({ turn => turn.line > answer.line }) ?? reading.turns.len()
+        if after > 0 { reading.turns[after - 1].work.add_answer(answer) }
+    }
+}
+
+fn Reading.agent(reading: Reading, launch: Launch) -> Option<str> {
+    if reading.agent_of.lookup(launch.tool_use) is .Some(agent) { return .Some(agent) }
+    for mention in reading.mentions {
+        if mention.line > launch.line && mention.line <= launch.line + NEAR { return .Some(mention.agent.clone()) }
+    }
+    .None
+}

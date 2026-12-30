@@ -1,0 +1,25 @@
+namespace cct
+
+priv fn home() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("HOME") ?? (std.sys.Env.var_non_empty("USERPROFILE") ?? "~")
+}
+
+priv fn is_windows_path(path: str) -> bool { std.path.is_abs_in(.Windows, path) && !path.starts_with("/") }
+
+priv fn expand_home(path: str) -> str needs { std.sys.Env } {
+    let home = home()
+    if path == "~" { return home }
+    let flavor = if is_windows_path(home) { std.path.PathFlavor.Windows } else { std.path.PathFlavor.Posix }
+    if path.starts_with("~/") || path.starts_with("~\\") { std.path.join_in(flavor, home, path[2..].clone()) } else { path.clone() }
+}
+
+priv fn resolved(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    std.path.resolve(expand_home(path)) catch { std.sys.IoError { kind, .. } => fail problem("cannot read $path: ${kind.message()}") }
+}
+
+priv fn working_folder(text: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    if text == "" { return "" }
+    let path = expand_home(text)
+    if is_windows_path(path) { return std.path.normalize_in(.Windows, path) }
+    if std.path.is_abs_in(.Posix, path) { std.path.normalize_in(.Posix, path) } else { resolved(path)? }
+}
