@@ -2,11 +2,13 @@ namespace cct
 
 struct Entry {
     line: u64
-    has_parent_session: bool
+    lineage: Lineage
     kind: [u8] = ""
     subtype: [u8] = ""
     session: [u8] = ""
     cwd: [u8] = ""
+    uuid: [u8] = ""
+    copy_of: [u8] = ""
     at: Option<std.time.Timestamp> = .None
     message: Option<std.json.Cursor> = .None
     fields: std.json.Cursor
@@ -16,10 +18,9 @@ priv fn is_same(a: [u8], b: [u8]) -> bool { std.slice.eq(a, b) }
 
 priv fn raw(value: std.json.Cursor) -> [u8] { value.as_str_raw() ?? "" }
 
-priv fn with_entry(line: u64, has_parent_session: bool, text: [u8], see: Entry -> ()) fails { std.json.Bad } {
+priv fn with_entry(line: u64, lineage: Lineage, text: [u8], see: Entry -> ()) fails { std.json.Bad } {
     let fields = std.json.Cursor.new(text)
-    let entry = Entry { line, has_parent_session, fields }
-    let has_uuid = false
+    let entry = Entry { line, lineage, fields }
     let written: [u8] = ""
     let rest = fields
     while rest.next_field()? is .Some(field) {
@@ -28,12 +29,13 @@ priv fn with_entry(line: u64, has_parent_session: bool, text: [u8], see: Entry -
         else if field.key_raw == b"sessionId" { entry.session = raw(field.value) }
         else if field.key_raw == b"cwd" { entry.cwd = raw(field.value) }
         else if field.key_raw == b"timestamp" { written = raw(field.value) }
-        else if field.key_raw == b"uuid" { has_uuid = true }
+        else if field.key_raw == b"uuid" { entry.uuid = raw(field.value) }
+        else if field.key_raw == b"forkedFrom" { if field_of(field.value, "messageUuid") is .Some(uuid) { entry.copy_of = raw(uuid) } }
         else if field.key_raw == b"message" { entry.message = .Some(field.value) }
     }
     let end = std.json.skip_ws(text, rest.offset())
     if end < text.len() { fail std.json.Bad { at: end, field: .None, expected: "the end of the line", found: .Other } }
-    if has_uuid { entry.at = (try std.time.parse_rfc3339(std.text.from_utf8_lossy(written))).ok() }
+    if !entry.uuid.is_empty() { entry.at = (try std.time.parse_rfc3339(std.text.from_utf8_lossy(written))).ok() }
     see(entry)
 }
 

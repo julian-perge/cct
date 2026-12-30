@@ -4,7 +4,10 @@ const PART: u64 = 1 << 22
 const CLOCK_GAP: i64 = 60 * 1_000_000_000
 const DERIVED_FROM: str = r#"{"type":"derived-from""#
 
-struct Transcript { path: str, is_subagent: bool, modified: std.time.Timestamp }
+struct Transcript { path: str, is_subagent: bool, modified: std.time.Timestamp, number: u64 = 0 }
+
+@derive(Copy)
+struct Lineage { has_parent_process: bool = false, has_fork: bool = false }
 
 struct Wanted { any: Vec<str> = [], all: Vec<str> = [] }
 
@@ -36,7 +39,8 @@ priv fn transcripts(folder: str, has_subagents: bool, since: Option<std.time.Tim
         if since is .Some(moment) && transcript.is_older(moment) { continue }
         found.push(transcript)
     }
-    found.sort_by { a, b => b.modified.ns.cmp(a.modified.ns).then(a.path.cmp(b.path)) }
+    found.sort_by { a, b => b.modified.ns.cmp(a.modified.ns).then(b.path.cmp(a.path)) }
+    for i in 0..found.len() { found[i].number = found.len() - i }
     found
 }
 
@@ -69,24 +73,28 @@ priv fn each_line(path: str, see: (u64, [u8]) -> ()) needs { std.sys.Fs } fails 
 
 priv fn is_closed(line: [u8]) -> bool { line.len() > 1 && line[0] == '{' && line[line.len() - 1] == '}' }
 
-priv fn names_parent(line: [u8]) -> bool { std.bytes.starts_with(line, DERIVED_FROM) && holds(line, r#""via":"subprocess""#) }
+fn Lineage.read(mut lineage: Lineage, line: [u8]) {
+    if !std.bytes.starts_with(line, DERIVED_FROM) { return }
+    if holds(line, r#""via":"subprocess""#) { lineage.has_parent_process = true }
+    if holds(line, r#""via":"fork""#) { lineage.has_fork = true }
+}
 
 priv fn cleaned(line: [u8]) -> Vec<u8> {
     std.bytes.of_str(std.text.from_utf8_lossy([byte for byte in line if byte != 0]).trim())
 }
 
 fn Transcript.each(transcript: Transcript, wanted: Wanted, mut faults: Vec<str>, see: Entry -> ()) needs { std.sys.Fs } {
-    let has_parent = false
+    let lineage = Lineage {}
     try {
         each_line(transcript.path) { number, line =>
-            if names_parent(line) { has_parent = true }
+            lineage.read(line)
             if is_closed(line) {
                 if !wanted.fits(line) { return }
-                if (try with_entry(number, has_parent, line, see)) is .Ok(_) { return }
+                if (try with_entry(number, lineage, line, see)) is .Ok(_) { return }
             }
             let clean = cleaned(line)
             if clean.is_empty() { return }
-            if (try with_entry(number, has_parent, clean, see)) is .Err(_) { faults.push("${transcript.path}:$number is not JSON") }
+            if (try with_entry(number, lineage, clean, see)) is .Err(_) { faults.push("${transcript.path}:$number is not JSON") }
         }?
     } catch { std.sys.IoError { kind, .. } => faults.push("${transcript.path} cannot be read: ${kind.message()}") }
 }

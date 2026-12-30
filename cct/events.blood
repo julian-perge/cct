@@ -1,0 +1,28 @@
+namespace cct
+
+@derive(Copy, Eq, Ord)
+enum Standing { Original, InFork, Copied }
+
+@derive(Copy, Eq, Ord)
+struct Source { standing: Standing, file: u64, line: u64 }
+
+struct Event { id: str, source: Source }
+
+struct Firsts { by_id: Map<str, Source> = Map.new() }
+
+fn Firsts.see(mut firsts: Firsts, event: Event) {
+    if firsts.by_id.get_view(event.id) is .Some(first) && first <= event.source { return }
+    firsts.by_id.insert(event.id.clone(), event.source)
+}
+
+fn Firsts.has(firsts: Firsts, event: Event) -> bool { firsts.by_id.lookup(event.id) == .Some(event.source) }
+
+fn Entry.standing(entry: Entry) -> Standing {
+    if !entry.copy_of.is_empty() { .Copied } else if entry.lineage.has_fork { .InFork } else { .Original }
+}
+
+fn Entry.event(entry: Entry, file: Transcript, move id: Option<str>, position: u64) -> Event {
+    let uuid = std.text.from_utf8_lossy(if entry.copy_of.is_empty() { entry.uuid } else { entry.copy_of })
+    let entry_id = if uuid == "" { "${file.number}:${entry.line}" } else { uuid }
+    Event { id: id ?? "$entry_id:$position", source: Source { standing: entry.standing(), file: file.number, line: entry.line } }
+}

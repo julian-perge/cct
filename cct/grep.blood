@@ -19,11 +19,13 @@ priv fn hits_in(file: Transcript, filter: Filter, search: Search, most: u64) -> 
         let role = std.text.from_utf8_lossy(entry.kind)
         if !roles.contains(role) || !filter.takes(entry) { return }
         let .Some(at) = entry.at else { return }
+        let position: u64 = 0
         for text in texts(entry.content()) {
+            position += 1
             if !regex.is_match(search.text, text) { continue }
             let .Some(span) = regex.find(search.hit, text) else { continue }
             found.add(Row {
-                at: at.ns, line: entry.line, path: file.path.clone(),
+                at: at.ns, event: entry.event(file, .None, position), path: file.path.clone(),
                 cells: [.Str(minute(at)), .Str(std.text.from_utf8_lossy(entry.session)), .Str(role.clone()), std.json.Value.from_u64(entry.line), .Str(text[span.lo..span.hi].clone()), .Str(file.path.clone())],
             })
         }

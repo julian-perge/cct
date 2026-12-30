@@ -27,7 +27,7 @@ Add `--json` for the full text of a cell and the path of the file. Add `--subage
 
 Four rules keep the numbers right:
 
-- Take tokens and cost from `answers`. A transcript repeats the tokens of an answer on each of its lines, and a copied or forked session repeats whole answers. `answers` has each answer once, in the oldest file.
+- Take tokens and cost from `answers`. A transcript repeats the tokens of an answer on each of its lines, and a copied or forked session repeats whole answers. `answers` has each answer once, in the session where it happened. So do `prompts` and `tool_calls` with their rows, but `entries` has every line of every file. With `--session`, a fork shows its whole history.
 - `input_tokens`, `cache_write_5m`, `cache_write_1h` and `cache_read` are disjoint. The prompt of an answer is their sum, and each has its own price.
 - A session has several files when it was continued or had subagents. Join tables with `USING (file)`, and group by `session_id` for the whole session.
 - `cost_usd` is the list price of the API. A subscription does not bill it.
