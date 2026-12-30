@@ -82,4 +82,6 @@ priv fn raw_json(value: std.json.Cursor) -> [u8] { value.raw() ?? "" }
 
 priv fn result_text(block: std.json.Cursor) -> str { std.text.join(texts(field_of(block, "content")), "\n") }
 
-priv fn is_error(block: std.json.Cursor) -> bool { (block.opt_bool("is_error") ?? .None) == .Some(true) }
+priv fn is_true(object: std.json.Cursor, key: str) -> bool { (object.opt_bool(key) ?? .None) == .Some(true) }
+
+priv fn is_error(block: std.json.Cursor) -> bool { is_true(block, "is_error") }

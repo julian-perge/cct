@@ -15,7 +15,7 @@ aaaaaaaa-1111-4111-8111-111111111111  2026-11-01 10:00  2026-11-01 10:06  13    
 |---|---|
 | `cct find [DIR]` | The project folders that hold the sessions of a working folder |
 | `cct sessions` | One line per session, newest first |
-| `cct prompts` | The prompts that the user typed, in the terminal, the desktop app, VS Code or Orca |
+| `cct prompts` | The prompts and slash commands that the user typed, in the terminal, the desktop app, VS Code or Orca |
 | `cct tools` | Tool calls, selected with `--name` and `--match`, counted with `--count` |
 | `cct context` | Context peak, output tokens and compactions per session |
 | `cct grep REGEX` | A search in the text of the user and the assistant |
@@ -25,7 +25,9 @@ aaaaaaaa-1111-4111-8111-111111111111  2026-11-01 10:00  2026-11-01 10:06  13    
 
 `cct --help` has the options and more examples. `cct sql` without a query prints the tables with their columns. [`skills/cct`](skills/cct/SKILL.md) is a skill that teaches an agent to use the command, with queries for common questions.
 
-`cct prompts` leaves out what an app wrote, and every prompt of a session that another session started, such as `claude -p` in a tool call. A text that an agent types into a terminal or sends through Orca has the same marks as one of yours, so it is in the list.
+The column `app` of `cct prompts` says where a prompt was typed, and `source` says how: `typed`, `queued`, `suggestion_accepted` or `command`. A slash command is listed as its name and text, such as `/review the login page`. A command of the app itself, such as `/compact`, is listed only when it has text. A prompt that was typed while a turn ran has the source `queued`.
+
+`cct prompts` leaves out a `!` line, what an app wrote, and every prompt of a session that another session started as a process, such as `claude -p` in a tool call. A text that an agent types into a terminal or sends through Orca has the same marks as one of yours, so it is in the list.
 
 A line that is not JSON is left out, and named on stderr when the question had to read it. A line that a question does not need is not parsed, so a new kind of entry does not break `cct`.
 

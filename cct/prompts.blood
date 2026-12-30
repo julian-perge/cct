@@ -1,6 +1,7 @@
 namespace cct
 
-const SOURCES: str = "typed queued suggestion_accepted"
+const PROMPT_MARKS: [str; 3] = ["\"promptSource\"", "\"queued_command\"", "<command-name>"]
+const WAYS: str = "typed queued suggestion_accepted command"
 const NOTES: [str; 3] = ["system-reminder", "ide_opened_file", "ide_selection"]
 const WRITTEN_BY_AN_APP: [str; 5] = ["──── From: ", "You are working inside Orca, a multi-agent IDE.", "<orca-first-run", "<create-pr-command", "<bash-input"]
 
@@ -16,37 +17,70 @@ priv fn without(text: str, tag: str) -> str {
     kept.trim()
 }
 
-struct Prompt { source: str, text: str }
+struct Sent { way: str, author: Option<str>, text: str }
 
-priv fn is_typed(source: str, app: str, author: Option<str>, text: str) -> bool {
-    if WRITTEN_BY_AN_APP.any({ opening => text.starts_with(opening) }) { return false }
-    if author == .Some("human") { return true }
-    if author is .None { return SOURCES.split(" ").contains(source) }
-    app == "orca" && source == "sdk"
+struct Prompt { app: str, source: str, text: str }
+
+priv fn command_in(text: str) -> Option<str> {
+    let is_built_in = text.starts_with("<command-name>")
+    if !is_built_in && !text.starts_with("<command-message>") { return .None }
+    let .Some(name) = between(text, "<command-name>", "</command-name>") else { return .None }
+    let args = (between(text, "<command-args>", "</command-args>") ?? "").trim()
+    if args != "" { return .Some("$name $args") }
+    if is_built_in { .None } else { .Some(name) }
+}
+
+priv fn queued_in(attachment: std.json.Cursor) -> Option<Sent> {
+    if !is_type(attachment, "queued_command") || text_of(attachment, "commandMode") != .Some("prompt") || is_true(attachment, "textNotTyped") { return .None }
+    let author = if field_of(attachment, "origin") is .Some(origin) { text_of(origin, "kind") ?? "" } else { "sdk" }
+    .Some(Sent { way: "queued", author: .Some(author), text: std.text.join(texts(field_of(attachment, "prompt")), "\n") })
+}
+
+priv fn sent_in(entry: Entry) -> Option<Sent> {
+    if field_of(entry.fields, "attachment") is .Some(attachment) { return queued_in(attachment) }
+    let is_local = is_same(entry.kind, "system")
+    if !is_local && !is_same(entry.kind, "user") || is_true(entry.fields, "textNotTyped") { return .None }
+    let text = if is_local { entry.text("content") ?? "" } else { std.text.join(texts(entry.content()), "\n") }
+    let author = entry.text("turnOrigin")
+    if entry.text("promptSource") is .Some(way) { return .Some(Sent { way, author, text }) }
+    if is_true(entry.fields, "isMeta") { return .None }
+    let .Some(command) = command_in(text) else { return .None }
+    .Some(Sent { way: "command", author, text: command })
+}
+
+priv fn is_typed(sent: Sent, app: str) -> bool {
+    if WRITTEN_BY_AN_APP.any({ opening => sent.text.starts_with(opening) }) { return false }
+    match sent.author {
+        .Some("human") => true,
+        .Some("sdk") => app == "orca",
+        .Some(_) => false,
+        .None => app != "sdk-cli" && WAYS.split(" ").contains(sent.way),
+    }
 }
 
 priv fn prompt_of(entry: Entry) -> Option<Prompt> {
-    if entry.has_parent_session || !is_same(entry.kind, "user") { return .None }
-    let .Some(source) = entry.text("promptSource") else { return .None }
+    if entry.has_parent_session { return .None }
+    let .Some(sent) = sent_in(entry) else { return .None }
+    for tag in NOTES { sent.text = without(sent.text, tag) }
     let app = entry.text("entrypoint") ?? ""
-    let text = std.text.join(texts(entry.content()), "\n")
-    for tag in NOTES { text = without(text, tag) }
-    if !is_typed(source, app, entry.text("turnOrigin"), text) { return .None }
-    .Some(Prompt { source: if source == "sdk" { app } else { source }, text })
+    if !is_typed(sent, app) { return .None }
+    .Some(Prompt { app, source: if sent.way == "sdk" { "typed" } else { sent.way }, text: sent.text })
 }
+
+fn Wanted.add_prompts(mut wanted: Wanted) { for mark in PROMPT_MARKS { wanted.any.push(mark.clone()) } }
 
 priv fn prompts_in(file: Transcript, filter: Filter, most: u64) -> Part<Newest> needs { std.sys.Fs } {
     let found = Newest { most }
     let faults: Vec<str> = []
-    let wanted = filter.wanted(["user"])
-    wanted.all.push("\"promptSource\"")
+    let wanted = filter.wanted([])
+    wanted.add_prompts()
     file.each(wanted, mut faults) { entry =>
         if !filter.takes(entry) { return }
         let .Some(at) = entry.at else { return }
         let .Some(prompt) = prompt_of(entry) else { return }
         found.add(Row {
             at: at.ns, line: entry.line, path: file.path.clone(),
-            cells: [.Str(minute(at)), .Str(std.text.from_utf8_lossy(entry.session)), .Str(prompt.source.clone()), std.json.Value.from_u64(entry.line), .Str(prompt.text.clone()), .Str(file.path.clone())],
+            cells: [.Str(minute(at)), .Str(std.text.from_utf8_lossy(entry.session)), .Str(prompt.app.clone()), .Str(prompt.source.clone()), std.json.Value.from_u64(entry.line), .Str(prompt.text.clone()), .Str(file.path.clone())],
         })
     }
     Part { found, faults }
@@ -55,5 +89,5 @@ priv fn prompts_in(file: Transcript, filter: Filter, most: u64) -> Part<Newest> 
 priv fn prompts(files: Vec<Transcript>, filter: Filter, most: u64, mut faults: Vec<str>) -> Table needs { std.sys.Fs, std.tasks.Tasks } {
     let rows = newest_rows(files, most, mut faults) { file => prompts_in(file, filter, most) }
     rows.reverse()
-    newest_table(["ts_utc", "session_id", "source", "line", "prompt", "file_path"], move rows)
+    newest_table(["ts_utc", "session_id", "app", "source", "line", "prompt", "file_path"], move rows)
 }

@@ -271,7 +271,8 @@ test "a prompt counts when a person typed it, in every app" {
             sent("14", "sdk", "cli", "human", "on a phone into the terminal")
             sent("15", "system", "cli", "peer", "from another session")
             sent("16", "system", "orca", "task_notification", "a task ended")
-        ], "2026-11-05T10:17:00Z")?
+            sent("17", "queued", "cli", "human", "sent by an app for the user").replace(r#""turnOrigin""#, r#""textNotTyped":true,"turnOrigin""#)
+        ], "2026-11-05T10:18:00Z")?
         write_log("$PROJECTS/-w/child.jsonl", [
             started("subprocess")
             sent("20", "sdk", "orca", "sdk", "from claude -p in a session of Orca")
@@ -279,8 +280,82 @@ test "a prompt counts when a person typed it, in every app" {
         ], "2026-11-05T10:22:00Z")?
         write_log("$PROJECTS/-w/launched.jsonl", [started("launch"), sent("23", "typed", "cli", "human", "in a launched session")], "2026-11-05T10:24:00Z")?
         assert column("prompts", "prompt")? == "in the terminal,in the desktop app,in Orca,in VS Code,on a phone,on a phone into the terminal,in a launched session"
-        for command in ["prompts", "sql|SELECT source FROM prompts ORDER BY at"] {
-            assert column(command, "source")? == "typed,claude-desktop,orca,claude-vscode,sdk-cli,cli,typed"
+        for command in ["prompts", "sql|SELECT app, source FROM prompts ORDER BY at"] {
+            assert column(command, "app")? == "cli,claude-desktop,orca,claude-vscode,sdk-cli,cli,cli"
+            assert column(command, "source")? == "typed,typed,typed,typed,typed,typed,typed"
+        }
+    }
+}
+
+priv fn written(at: str, app: str, more: str) -> str {
+    line("sent", "/w", "2026-11-05T10:$at:00.000Z", r#""entrypoint":"APP",MORE"#.replace("APP", app).replace("MORE", more))
+}
+
+priv fn by(author: str, more: str) -> str { r#""turnOrigin":"AUTHOR",MORE"#.replace("AUTHOR", author).replace("MORE", more) }
+
+priv fn skill(name: str, args: str) -> str {
+    let command = "<command-message>$name</command-message>\n<command-name>/$name</command-name>"
+    user(std.json.encode(if args == "" { command } else { "$command\n<command-args>$args</command-args>" }))
+}
+
+priv fn built_in(name: str, args: str) -> str {
+    std.json.encode("<command-name>/$name</command-name>\n            <command-message>$name</command-message>\n            <command-args>$args</command-args>")
+}
+
+priv fn local(content: str) -> str { r#""type":"system","subtype":"local_command","level":"info","content":CONTENT"#.replace("CONTENT", content) }
+
+test "a slash command counts as its name and text when a person typed it" {
+    provide { Quiet } {
+        write_log("$PROJECTS/-w/sent.jsonl", [
+            written("01", "cli", by("human", skill("review", "the login page")))
+            written("02", "cli", by("human", skill("review", "")))
+            written("03", "cli", user(built_in("compact", "keep the plan")))
+            written("04", "cli", user(built_in("compact", "")))
+            written("05", "cli", local(built_in("rename", "login work")))
+            written("06", "cli", local(built_in("context", "")))
+            written("07", "orca", by("sdk", skill("loop", "check the build")))
+            written("08", "orca", by("scheduled", skill("loop", "check the build")))
+            written("09", "cli", r#""isMeta":true,MORE"#.replace("MORE", by("human", skill("review", "written by the app"))))
+            written("10", "sdk-cli", user(built_in("goal", "from claude -p")))
+            written("11", "sdk-cli", by("sdk", skill("review", "from claude -p")))
+            written("12", "claude-desktop", user(built_in("compact", "keep\nboth lists")))
+            written("13", "cli", by("human", user(r#""What does <command-name>/review</command-name> mean?""#)))
+        ], "2026-11-05T10:13:00Z")?
+        write_log("$PROJECTS/-w/child.jsonl", [started("subprocess"), written("20", "orca", by("sdk", skill("review", "in claude -p")))], "2026-11-05T10:20:00Z")?
+        assert ask("prompts|--limit|1|--json")?.out.trim() == r#"{"ts_utc": "2026-11-05 10:12", "session_id": "sent", "app": "claude-desktop", "source": "command", "line": 12, "prompt": "/compact keep\nboth lists", "file_path": "FILE"}"#.replace("FILE", "$PROJECTS/-w/sent.jsonl")
+        for command in ["prompts", "sql|SELECT app, source, prompt FROM prompts ORDER BY at"] {
+            assert column(command, "prompt")? == "/review the login page,/review,/compact keep the plan,/rename login work,/loop check the build,/compact keep\nboth lists"
+            assert column(command, "app")? == "cli,cli,cli,cli,orca,claude-desktop"
+            assert column(command, "source")? == "command,command,command,command,command,command"
+        }
+    }
+}
+
+priv fn waiting(mode: str, origin: str, prompt: str) -> str {
+    let sender = if origin == "" { "" } else { r#","origin":{"kind":"ORIGIN"}"#.replace("ORIGIN", origin) }
+    r#""type":"attachment","attachment":{"type":"queued_command","commandMode":"MODE","prompt":PROMPTSENDER}"#.replace("MODE", mode).replace("SENDER", sender).replace("PROMPT", prompt)
+}
+
+test "a prompt that a person typed while a turn ran counts" {
+    provide { Quiet } {
+        let note = r#"{"type":"text","text":"<ide_opened_file>a.md</ide_opened_file>"}"#
+        let in_orca = r#"[{"type":"text","text":"in Orca"}]"#
+        write_log("$PROJECTS/-w/sent.jsonl", [
+            written("01", "cli", waiting("prompt", "human", r#""in the terminal""#))
+            written("02", "claude-vscode", waiting("prompt", "human", r#"[NOTE,{"type":"text","text":"in VS Code"}]"#.replace("NOTE", note)))
+            written("03", "cli", waiting("prompt", "peer", r#""from another session""#))
+            written("04", "cli", waiting("task-notification", "task-notification", r#""a task ended""#))
+            written("05", "orca", waiting("prompt", "", in_orca))
+            written("06", "orca", waiting("prompt", "", r#"[{"type":"text","text":"──── From: worker_1 (worker_done) ────\nSubject: done"}]"#))
+            written("07", "orca", waiting("task-notification", "", r#""a task of Orca ended""#))
+            written("08", "claude-desktop", waiting("prompt", "", r#""<ci-monitor-event>a check failed</ci-monitor-event>""#))
+            written("09", "cli", waiting("prompt", "human", r#""sent by an app for the user""#).replace(r#""commandMode""#, r#""textNotTyped":true,"commandMode""#))
+        ], "2026-11-05T10:09:00Z")?
+        write_log("$PROJECTS/-w/child.jsonl", [started("subprocess"), written("20", "cli", waiting("prompt", "human", r#""in claude -p""#))], "2026-11-05T10:20:00Z")?
+        for command in ["prompts", "sql|SELECT app, source, prompt FROM prompts ORDER BY at"] {
+            assert column(command, "prompt")? == "in the terminal,in VS Code,in Orca"
+            assert column(command, "app")? == "cli,claude-vscode,orca"
+            assert column(command, "source")? == "queued,queued,queued"
         }
     }
 }
