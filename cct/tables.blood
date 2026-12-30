@@ -28,8 +28,9 @@ const SCHEMA: str = """
         session_id TEXT,
         at TEXT,
         cwd TEXT,
-        source TEXT,             -- typed, queued or suggestion_accepted, or the entrypoint of an app: orca, claude-desktop, claude-vscode and others
-        prompt TEXT
+        app TEXT,                -- the entrypoint, such as cli, claude-desktop, claude-vscode or orca
+        source TEXT,             -- typed, queued, suggestion_accepted or command
+        prompt TEXT              -- a slash command is its name and text, such as /review the login page
     );
     CREATE TABLE tool_calls (
         file INTEGER,
@@ -92,9 +93,11 @@ priv fn needs_of(query: str) -> Needs {
 fn Needs.wanted(needs: Needs, filter: Filter) -> Wanted {
     if needs.sessions { return Wanted {} }
     let kinds: Vec<str> = []
-    if !needs.entries && (needs.prompts || needs.tool_calls) { kinds.push("user") }
+    if !needs.entries && needs.tool_calls { kinds.push("user") }
     if !needs.entries && (needs.answers || needs.tool_calls) { kinds.push("assistant") }
-    if needs.tool_calls || needs.answers { filter.wanted_in_any_folder(kinds) } else { filter.wanted(kinds) }
+    let wanted = if needs.tool_calls || needs.answers { filter.wanted_in_any_folder(kinds) } else { filter.wanted(kinds) }
+    if !needs.entries && needs.prompts { wanted.add_prompts() }
+    wanted
 }
 
 priv fn whole(count: u64) -> bsqlite.OwnedVal { .Int(count.to_i64()) }
@@ -172,7 +175,7 @@ priv fn rows_in(file: Transcript, number: u64, input_dir: str, filter: Filter, n
         }
         if needs.prompts && prompt_of(entry) is .Some(prompt) {
             rows.prompts.append_move(entry.place(number))
-            rows.prompts.append_move([bsqlite.OwnedVal.text(prompt.source), bsqlite.OwnedVal.text(prompt.text)])
+            rows.prompts.append_move([text_or_null(prompt.app), bsqlite.OwnedVal.text(prompt.source), bsqlite.OwnedVal.text(prompt.text)])
         }
     }
     if session.is_taken && session.end is .Some(_) { rows.sessions = session.values(file, number, input_dir) }
@@ -204,7 +207,7 @@ priv fn fill(mut db: bsqlite.Database, files: Vec<Transcript>, input_dir: str, f
         for rows in joined(std.tasks.par_map_dynamic(numbers, 1) { number => rows_in(files[number], number + 1, input_dir, filter, needs) }, mut faults) {
             insert(mut db, "sessions", 10, rows.sessions)?
             insert(mut db, "entries", 7, rows.entries)?
-            insert(mut db, "prompts", 7, rows.prompts)?
+            insert(mut db, "prompts", 8, rows.prompts)?
             insert(mut db, "tool_calls", 10, rows.tool_calls)?
             let answers: Vec<bsqlite.OwnedVal> = []
             for (id, values) in rows.answers { if billed.insert(id.clone()) { answers.append_cloned(values) } }

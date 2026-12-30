@@ -8,8 +8,8 @@ const HELP: str = """
     Commands:
       find [DIR]    the project folders that hold the sessions of a working folder (default: here)
       sessions      one line per session, newest first
-      prompts       the prompts that the user typed, without system reminders and
-                    slash commands, oldest first
+      prompts       the prompts and slash commands that the user typed, without system
+                    reminders, oldest first
       tools         tool calls, newest first; --name, --match and --count select and count them
       context       context peak, output tokens and compactions per session, newest first
       grep REGEX    a regex search in the user text and the assistant text, newest first

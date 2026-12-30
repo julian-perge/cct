@@ -12,6 +12,7 @@ description: Answer questions about past Claude Code sessions from their transcr
 | Where are the sessions of this folder? | `cct find` |
 | Which sessions were there? | `cct sessions --cwd ~/code/app --since 2026-12-01` |
 | What did the user ask in a session? | `cct prompts --session 1b2c3d4e` |
+| Which slash commands did the user type? | `cct sql "SELECT at, app, prompt FROM prompts WHERE source = 'command'"` |
 | Where was something said? | `cct grep -i 'rate limit'` |
 | Which tool calls matched? | `cct tools --name Bash --match 'git push'` |
 | How full did the context get? | `cct context --session 1b2c3d4e` |
