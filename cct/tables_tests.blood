@@ -1,6 +1,6 @@
 namespace cct
 
-priv fn rows(query: str, more: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+priv fn rows(query: str, more: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
     let lines = ask("sql|$query|--width|0$more")?.out.lines()
     std.text.join(lines.slice(1, lines.len()), " / ")
 }

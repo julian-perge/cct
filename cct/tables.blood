@@ -257,10 +257,11 @@ priv fn value(from: bsqlite.OwnedVal) -> std.json.Value {
     }
 }
 
-priv fn queried(files: Vec<Transcript>, input_dir: str, filter: Filter, query: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { bsqlite.Error } {
+priv fn queried(files: Vec<Transcript>, input_dir: str, filter: Filter, query: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_memory_rw()?
     defer bsqlite.Database.close(move db)
     db.set_clock_wall_ns(std.sys.Clock.wall().ns)
+    db.seed_random()?
     let _ = db.exec(SCHEMA)?
     let _ = db.query(query)?
     fill(mut db, oldest_first(files), input_dir, filter, needs_of(query), mut faults)?
@@ -268,7 +269,7 @@ priv fn queried(files: Vec<Transcript>, input_dir: str, filter: Filter, query: s
     Table { columns: [column.name.clone() for column in found.columns], rows: [[value(cell) for cell in row.vals] for row in found.rows] }
 }
 
-priv fn sql(files: Vec<Transcript>, input_dir: str, filter: Filter, query: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Problem } {
+priv fn sql(files: Vec<Transcript>, input_dir: str, filter: Filter, query: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Problem } {
     queried(files, input_dir, filter, query, mut faults) catch {
         bsqlite.Error.Sql { at } => fail problem("the query does not work from character ${at + 1} on: ${query[std.num.min(at, query.len())..]}")
         bsqlite.Error.NotFound => fail problem("the query names a table, a column or a function that does not exist. `$NAME sql` alone shows the tables.")

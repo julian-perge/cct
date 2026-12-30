@@ -1,8 +1,8 @@
 Package {
     name: "cct"
-    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Random, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "regex", source: .Blood }
     ]
 }

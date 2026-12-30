@@ -1,6 +1,6 @@
 namespace cct
 
-priv fn extracted(args: str, path: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed, std.json.Bad } {
+priv fn extracted(args: str, path: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed, std.json.Bad } {
     at_path(std.json.Value.parse(ask("extract|sessions|$args")?.out)?, path.split("."))
 }
 
