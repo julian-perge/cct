@@ -1,6 +1,7 @@
 namespace cct
 
 const SOURCES: str = "typed queued suggestion_accepted"
+const WRITTEN_BY_ORCA: [str; 3] = ["──── From: ", "You are working inside Orca, a multi-agent IDE.", "<orca-first-run"]
 
 priv fn without_reminders(text: str) -> str {
     let kept = ""
@@ -16,11 +17,20 @@ priv fn without_reminders(text: str) -> str {
 
 struct Prompt { source: str, text: str }
 
+priv fn is_typed(source: str, app: str, author: Option<str>, text: str) -> bool {
+    if app == "sdk-cli" { return false }
+    if author == .Some("human") { return true }
+    if author is .None { return SOURCES.split(" ").contains(source) }
+    app == "orca" && source == "sdk" && !WRITTEN_BY_ORCA.any({ opening => text.starts_with(opening) })
+}
+
 priv fn prompt_of(entry: Entry) -> Option<Prompt> {
     if !is_same(entry.kind, "user") { return .None }
     let .Some(source) = entry.text("promptSource") else { return .None }
-    if !SOURCES.split(" ").contains(source) { return .None }
-    .Some(Prompt { source, text: without_reminders(std.text.join(texts(entry.content()), "\n")) })
+    let app = entry.text("entrypoint") ?? ""
+    let text = without_reminders(std.text.join(texts(entry.content()), "\n"))
+    if !is_typed(source, app, entry.text("turnOrigin"), text) { return .None }
+    .Some(Prompt { source: if source == "sdk" { app } else { source }, text })
 }
 
 priv fn prompts_in(file: Transcript, filter: Filter, most: u64) -> Part<Newest> needs { std.sys.Fs } {

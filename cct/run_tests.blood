@@ -260,11 +260,13 @@ test "a prompt counts when a person typed it, in every app" {
             sent("07", "sdk", "orca", "sdk", "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.")
             sent("08", "sdk", "orca", "sdk", "<orca-first-run>\nhello\n</orca-first-run>")
             sent("09", "sdk", "sdk-cli", "sdk", "from claude -p")
-            sent("10", "system", "cli", "peer", "from another session")
-            sent("11", "system", "orca", "task_notification", "a task ended")
-        ], "2026-11-05T10:12:00Z")?
-        assert column("prompts", "prompt")? == "in the terminal,in the desktop app,in Orca"
-        assert column("prompts", "source")? == "typed,claude-desktop,orca"
-        assert column("sql|SELECT source FROM prompts ORDER BY at", "source")? == "typed,claude-desktop,orca"
+            sent("10", "sdk", "sdk-cli", "human", "from an older claude -p")
+            sent("11", "sdk", "claude-vscode", "human", "in VS Code")
+            sent("12", "system", "cli", "peer", "from another session")
+            sent("13", "system", "orca", "task_notification", "a task ended")
+        ], "2026-11-05T10:14:00Z")?
+        assert column("prompts", "prompt")? == "in the terminal,in the desktop app,in Orca,in VS Code"
+        assert column("prompts", "source")? == "typed,claude-desktop,orca,claude-vscode"
+        assert column("sql|SELECT source FROM prompts ORDER BY at", "source")? == "typed,claude-desktop,orca,claude-vscode"
     }
 }

@@ -15,7 +15,7 @@ aaaaaaaa-1111-4111-8111-111111111111  2026-11-01 10:00  2026-11-01 10:06  13    
 |---|---|
 | `cct find [DIR]` | The project folders that hold the sessions of a working folder |
 | `cct sessions` | One line per session, newest first |
-| `cct prompts` | The prompts that the user typed |
+| `cct prompts` | The prompts that the user typed, in the terminal, the desktop app, VS Code or Orca |
 | `cct tools` | Tool calls, selected with `--name` and `--match`, counted with `--count` |
 | `cct context` | Context peak, output tokens and compactions per session |
 | `cct grep REGEX` | A search in the text of the user and the assistant |
