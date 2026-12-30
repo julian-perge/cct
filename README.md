@@ -58,7 +58,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Rand
 The library uses the package `bsqlite`, so `workspace.blood` also needs this line:
 
 ```blood
-grants: [Grant { via: ["cct", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }]
+grants: [Grant { via: ["cct", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]
 ```
 
 ## Development
