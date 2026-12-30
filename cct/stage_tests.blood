@@ -12,7 +12,7 @@ bundle Quiet = { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys
 struct Told { code: u8, out: str, err: str }
 
 priv fn line(session: str, cwd: str, at: str, more: str) -> str {
-    r#"{"parentUuid":null,"isSidechain":false,"cwd":CWD,"sessionId":"SESSION","version":"2.1.337","gitBranch":"main",MORE,"uuid":"u-AT","timestamp":"AT"}"#.replace("CWD", std.json.encode(cwd)).replace("SESSION", session).replace("MORE", more).replace("AT", at)
+    r#"{"parentUuid":null,"isSidechain":false,"cwd":CWD,"sessionId":"SESSION","version":"2.1.337","gitBranch":"main",MORE,"uuid":"SESSION-AT","timestamp":"AT"}"#.replace("CWD", std.json.encode(cwd)).replace("SESSION", session).replace("MORE", more).replace("AT", at)
 }
 
 priv fn alpha(at: str, more: str) -> str { line(ALPHA, "/home/dev/alpha", "2026-11-01T$at.000Z", more) }

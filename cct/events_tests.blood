@@ -1,0 +1,155 @@
+namespace cct
+
+const FORK: str = "cccccccc-3333-4333-8333-333333333333"
+const NEXT_FORK: str = "dddddddd-4444-4444-8444-444444444444"
+const COPY_FILE: str = "/logs/projects/-a-copy/bbbbbbbb-2222-4222-8222-222222222222.jsonl"
+const FORK_FILE: str = "/logs/projects/-home-dev-beta/cccccccc-3333-4333-8333-333333333333.jsonl"
+const NEXT_FORK_FILE: str = "/logs/projects/-home-dev-beta/dddddddd-4444-4444-8444-444444444444.jsonl"
+
+priv fn towns() -> Vec<str> {
+    let calls = "${tool("t1", "Read", r#"{"file_path":"towns.txt"}"#)},${tool("t2", "Grep", r#"{"pattern":"town"}"#)}"
+    [
+        beta("08:59:00", typed("typed", r#""Load the map""#))
+        beta("09:00:00", typed("typed", r#""Sort the towns""#))
+        beta("09:00:05", assistant("msg_1", r#""tool_use""#, usage_json(1, 0, 0, 10), calls))
+        beta("09:00:10", assistant("msg_2", r#""end_turn""#, usage_json(1, 0, 0, 20), r#"{"type":"text","text":"The towns are sorted."},{"type":"text","text":"Two towns had no name."}"#))
+    ]
+}
+
+priv fn more(session: str, at: str, prompt: str, answer: str) -> Vec<str> {
+    [
+        line(session, "/home/dev/beta", "2026-11-02T$at:00.000Z", typed("typed", "\"$prompt\""))
+        line(session, "/home/dev/beta", "2026-11-02T$at:05.000Z", assistant("msg_$answer", r#""tool_use""#, usage_json(1, 0, 0, 40), tool("t_$answer", "Edit", "{}")))
+    ]
+}
+
+priv fn both(first: Vec<str>, second: Vec<str>) -> Vec<str> {
+    let all = first.clone()
+    all.append_cloned(second)
+    all
+}
+
+priv fn in_session(line: str, from: str, to: str) -> str { line.replace("\"sessionId\":\"$from\"", "\"sessionId\":\"$to\"") }
+
+priv fn fork_record(from: str, to: str) -> str {
+    r#"{"type":"derived-from","v":1,"sessionId":"TO","sessions":[{"type":"claude_code_session","id":"FROM","via":"compact"},{"type":"claude_code_session","id":"FROM","via":"fork"}]}"#.replace("TO", to).replace("FROM", from)
+}
+
+priv fn older_fork(lines: Vec<str>, from: str, to: str) -> Vec<str> {
+    both([fork_record(from, to)], [in_session(line, from, to) for line in lines])
+}
+
+priv fn newer_fork(lines: Vec<str>, from: str, to: str) -> Vec<str> {
+    let copies: Vec<str> = []
+    for line in lines {
+        let uuid = between(line, "\"uuid\":\"", "\"") ?? ""
+        let source = r#""forkedFrom":{"sessionId":"FROM","messageUuid":"UUID"},"uuid":"TO-UUID""#.replace("FROM", from).replace("TO", to).replace("UUID", uuid)
+        copies.push(in_session(line, from, to).replace("\"uuid\":\"$uuid\"", source))
+    }
+    both(copies, [fork_record(from, to)])
+}
+
+test "an event of a session in two folders counts once, in the oldest file" {
+    provide { Quiet } {
+        for (modified, path) in [("2026-11-04T09:00:20Z", BETA_FILE), ("2026-11-02T09:00:20Z", COPY_FILE), ("2026-11-01T09:00:20Z", COPY_FILE)] {
+            write_log(BETA_FILE, towns(), "2026-11-02T09:00:20Z")?
+            write_log(COPY_FILE, towns(), modified)?
+            for (args, name, values) in [
+                ("prompts", "file_path", "$path,$path")
+                ("tools", "name", "Grep,Read")
+                ("tools", "file_path", "$path,$path")
+                ("tools|--count", "calls", "1,1")
+                ("grep|towns", "file_path", "$path,$path,$path")
+                ("sql|SELECT path FROM prompts JOIN sessions USING (file)", "path", "$path,$path")
+                ("sql|SELECT path FROM tool_calls JOIN sessions USING (file)", "path", "$path,$path")
+                ("sql|SELECT path FROM answers JOIN sessions USING (file)", "path", "$path,$path")
+            ] { assert column(args, name)? == values }
+        }
+    }
+}
+
+test "an event of a forked session counts once, in the session where it happened" {
+    provide { Quiet } {
+        write_log(BETA_FILE, both(towns(), more(BETA, "09:10", "Now the rivers", "rivers")), "2026-11-02T09:10:05Z")?
+        for copied in [older_fork(towns(), BETA, FORK), newer_fork(towns(), BETA, FORK)] {
+            write_log(FORK_FILE, both(copied, more(FORK, "09:05", "Now the lakes", "lakes")), "2026-11-02T09:05:05Z")?
+            for (args, name, values) in [
+                ("prompts", "prompt", "Load the map,Sort the towns,Now the lakes,Now the rivers")
+                ("prompts", "session_id", "$BETA,$BETA,$FORK,$BETA")
+                ("prompts|--limit|4", "prompt", "Load the map,Sort the towns,Now the lakes,Now the rivers")
+                ("tools", "name", "Edit,Edit,Grep,Read")
+                ("tools", "session_id", "$BETA,$FORK,$BETA,$BETA")
+                ("tools|--limit|4", "session_id", "$BETA,$FORK,$BETA,$BETA")
+                ("tools|--count", "calls", "2,1,1")
+                ("grep|towns", "session_id", "$BETA,$BETA,$BETA")
+                ("grep|towns|--limit|3", "hit", "The towns are sorted.,Two towns had no name.,Sort the towns")
+                ("sql|SELECT session_id FROM prompts ORDER BY at", "session_id", "$BETA,$BETA,$FORK,$BETA")
+                ("sql|SELECT session_id FROM tool_calls ORDER BY at", "session_id", "$BETA,$BETA,$FORK,$BETA")
+                ("sql|SELECT session_id, sum(output_tokens) AS n FROM answers GROUP BY session_id ORDER BY session_id", "n", "70,40")
+            ] { assert column(args, name)? == values }
+        }
+    }
+}
+
+test "the id of a fork shows its whole history" {
+    provide { Quiet } {
+        write_log(BETA_FILE, towns(), "2026-11-02T09:00:20Z")?
+        for copied in [older_fork(towns(), BETA, FORK), newer_fork(towns(), BETA, FORK)] {
+            write_log(FORK_FILE, both(copied, more(FORK, "09:05", "Now the lakes", "lakes")), "2026-11-02T09:05:05Z")?
+            for (args, name, values) in [
+                ("prompts", "prompt", "Load the map,Sort the towns,Now the lakes")
+                ("tools", "name", "Edit,Grep,Read")
+                ("tools|--count", "calls", "1,1,1")
+                ("grep|towns", "session_id", "$FORK,$FORK,$FORK")
+                ("sql|SELECT count(*) AS n FROM prompts", "n", "3")
+                ("sql|SELECT count(*) AS n FROM tool_calls", "n", "3")
+                ("sql|SELECT sum(output_tokens) AS n FROM answers", "n", "70")
+            ] { assert column("$args|--session|cccccccc", name)? == values }
+        }
+    }
+}
+
+test "an event of a fork that was forked again counts in the first fork" {
+    provide { Quiet } {
+        let own = more(FORK, "09:05", "Now the lakes", "lakes")
+        write_log(FORK_FILE, both(newer_fork(towns(), BETA, FORK), both(own, more(FORK, "09:10", "Now the rivers", "rivers"))), "2026-11-02T09:10:05Z")?
+        write_log(NEXT_FORK_FILE, newer_fork(own, FORK, NEXT_FORK), "2026-11-02T09:06:00Z")?
+        for (args, name, values) in [
+            ("prompts|--since|2026-11-02T09:05", "session_id", "$FORK,$FORK")
+            ("tools|--since|2026-11-02T09:05", "session_id", "$FORK,$FORK")
+            ("sql|SELECT session_id FROM prompts|--since|2026-11-02T09:05", "session_id", "$FORK,$FORK")
+            ("sql|SELECT session_id FROM tool_calls|--since|2026-11-02T09:05", "session_id", "$FORK,$FORK")
+            ("sql|SELECT session_id FROM answers|--since|2026-11-02T09:05", "session_id", "$FORK,$FORK")
+        ] { assert column(args, name)? == values }
+    }
+}
+
+test "a limit does not stop before the file of the original" {
+    provide { Quiet } {
+        write_log(BETA_FILE, towns(), "2026-11-02T09:00:10Z")?
+        for i in 0..FIRST_FILES { write_log("$PROJECTS/-forks/$i.jsonl", older_fork(towns(), BETA, "fork-$i"), "2026-11-03T09:00:00Z")? }
+        assert column("prompts|--limit|1", "session_id")? == BETA
+        assert column("tools|--limit|2", "session_id")? == "$BETA,$BETA"
+        assert column("grep|towns|--limit|2", "session_id")? == "$BETA,$BETA"
+    }
+}
+
+test "different events with the same text and time all count" {
+    provide { Quiet } {
+        let calls = "${tool("", "Bash", "{}")},${tool("", "Bash", "{}")}".replace(r#""id":"","#, "")
+        for (path, session) in [(BETA_FILE, BETA), (FORK_FILE, FORK)] {
+            write_log(path, [
+                line(session, "/w", "2026-11-02T09:00:00.000Z", typed("typed", "\"continue\""))
+                line(session, "/w", "2026-11-02T09:00:01.000Z", assistant("msg_$session", "null", usage_json(1, 0, 0, 1), calls))
+            ], "2026-11-02T09:00:20Z")?
+        }
+        for (args, name, values) in [
+            ("prompts", "prompt", "continue,continue")
+            ("grep|continue", "role", "user,user")
+            ("tools", "name", "Bash,Bash,Bash,Bash")
+            ("tools|--count", "calls", "4")
+            ("sql|SELECT count(*) AS n FROM prompts", "n", "2")
+            ("sql|SELECT count(*) AS n FROM tool_calls", "n", "4")
+        ] { assert column(args, name)? == values }
+    }
+}
