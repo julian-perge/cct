@@ -25,6 +25,14 @@ test "a query reads the tables" {
     }
 }
 
+test "a query can ask for random values" {
+    provide { Quiet } {
+        stage()?
+        assert rows("SELECT random() IS NOT NULL AND length(randomblob(4)) = 4", "")? == "1"
+        assert rows("SELECT count(*) FROM (SELECT line FROM entries ORDER BY random() LIMIT 5)", "")? == "5"
+    }
+}
+
 test "the filters choose the rows of a query" {
     provide { Quiet } {
         stage()?
