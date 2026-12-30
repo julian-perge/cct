@@ -131,6 +131,15 @@ test "rows of the same moment are ordered by their line, and triggers by their n
     }
 }
 
+test "white space between the parts of an entry changes nothing" {
+    provide { Quiet } {
+        let spaced = [std.json.format_pretty(line)?.replace("\n", " ") for line in alpha_lines()]
+        write_log(ALPHA_FILE, spaced, "2026-11-01T10:06:10Z")?
+        assert column("prompts|--session|aaaa", "source")? == "typed,queued" && column("tools|--name|Bash|--cwd|/home/dev/alpha", "line")? == "8,6"
+        assert column("context", "compactions")? == "1"
+    }
+}
+
 test "a file counts only while it can hold an answer" {
     provide { Quiet } {
         stage()?

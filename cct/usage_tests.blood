@@ -1,7 +1,7 @@
 namespace cct
 
 priv fn costs(model: str, input: u64, cache_5m: u64, cache_1h: u64, cache_read: u64, output: u64) -> str {
-    dollars(Answer { line: 1, session: "", cwd: "", at: .None, model: model.clone(), is_finished: true, input, output, cache_5m, cache_1h, cache_read }.cost())
+    dollars(Answer { line: 1, session: "", cwd: "", at: .None, model: model.clone(), is_fast: false, is_finished: true, input, output, cache_5m, cache_1h, cache_read }.cost())
 }
 
 test "each kind of token has its price" {
@@ -61,7 +61,7 @@ test "the report counts each answer once, with its subagents" {
     }
 }
 
-test "the report as JSON has every model, the longest cost first" {
+test "the report as JSON has every model, the highest cost first" {
     provide { Quiet } {
         let split = usage_json(10, 900, 90, 5).replace("\"cache_read", r#""cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":700},"cache_read"#)
         let fable = beta("09:00:00", assistant("m1", r#""end_turn""#, split, ""))
@@ -94,6 +94,35 @@ test "of the lines of one answer, the finished one with the most output counts" 
         ]
         write_log(BETA_FILE, lines, "2026-11-02T09:00:20Z")?
         assert column("context", "peak_ctx")? == "3" && column("context", "out_tok")? == "70"
+    }
+}
+
+test "an answer in a copied session is billed once, in the oldest file" {
+    provide { Quiet } {
+        write_log(BETA_FILE, beta_lines(), "2026-11-02T09:00:20Z")?
+        write_log("$PROJECTS/-copy/bbbbbbbb.jsonl", beta_lines(), "2026-11-04T09:00:20Z")?
+        assert at_path(std.json.Value.parse(ask("report|usage|--all|--json")?.out)?, ["total", "calls"]) == "2"
+        assert column("sql|SELECT count(*) AS n, max(path) AS path FROM answers JOIN sessions USING (file)", "n")? == "2"
+        assert column("sql|SELECT max(path) AS path FROM answers JOIN sessions USING (file)", "path")? == BETA_FILE
+    }
+}
+
+test "an answer in fast mode costs twice as much" {
+    provide { Quiet } {
+        let fast = usage_json(1_000_000, 0, 0, 0).replace("\"input_tokens\"", "\"speed\":\"fast\",\"input_tokens\"")
+        write_log(BETA_FILE, [beta("09:00:00", assistant("m1", "null", fast, ""))], "2026-11-02T09:00:20Z")?
+        assert ask("report|usage|--all|--json")?.out.contains("\"cost_usd\": 16")
+    }
+}
+
+test "every folder is below a root folder" {
+    provide { Quiet } {
+        stage()?
+        write_log("$PROJECTS/C--x/w.jsonl", [line("w", r"C:\x", "2026-11-05T10:00:00.000Z", assistant("w1", "null", usage_json(1, 0, 0, 0), ""))], "2026-11-05T10:00:00Z")?
+        for (root, calls) in [("/", "8"), (r"C:\", "1"), (r"D:\", "")] {
+            let told = ask("report|usage|--json|--project|$root")?.out
+            if calls == "" { assert told == "" } else { assert at_path(std.json.Value.parse(told)?, ["total", "calls"]) == calls }
+        }
     }
 }
 

@@ -27,7 +27,7 @@ priv fn prompts_in(file: Transcript, filter: Filter, most: u64) -> Part<Newest> 
     let found = Newest { most }
     let faults: Vec<str> = []
     let wanted = filter.wanted(["user"])
-    wanted.all.push(r#""promptSource":""#)
+    wanted.all.push("\"promptSource\"")
     file.each(wanted, mut faults) { entry =>
         if !filter.takes(entry) { return }
         let .Some(at) = entry.at else { return }

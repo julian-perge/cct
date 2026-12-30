@@ -42,6 +42,19 @@ test "the filters choose the rows of a query" {
     }
 }
 
+test "a result counts for its call when the command changed the folder" {
+    provide { Quiet } {
+        let failed = r#""type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"no","is_error":true}]}"#
+        write_log(BETA_FILE, [
+            beta("09:00:00", assistant("m1", r#""tool_use""#, usage_json(1, 0, 0, 1), tool("t1", "Bash", r#"{"command":"cd sub"}"#)))
+            line(BETA, "/home/dev/elsewhere", "2026-11-02T09:00:01.000Z", failed)
+        ], "2026-11-02T09:00:01Z")?
+        for query in ["SELECT sum(is_error), max(result) FROM tool_calls", "SELECT sum(is_error), max(result) FROM tool_calls JOIN entries USING (file, line)"] {
+            assert rows(query, "|--cwd|/home/dev/beta")? == "1              no"
+        }
+    }
+}
+
 test "the tables are shown without a query, and a wrong query says why" {
     provide { Quiet } {
         stage()?

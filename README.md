@@ -25,9 +25,9 @@ aaaaaaaa-1111-4111-8111-111111111111  2026-11-01 10:00  2026-11-01 10:06  13    
 
 `cct --help` has the options and more examples. `cct sql` without a query prints the tables with their columns. [`skills/cct`](skills/cct/SKILL.md) is a skill that teaches an agent to use the command, with queries for common questions.
 
-A line that is not JSON is left out and named on stderr. A line that no question needs is not parsed, so a new kind of entry does not break `cct`.
+A line that is not JSON is left out, and named on stderr when the question had to read it. A line that a question does not need is not parsed, so a new kind of entry does not break `cct`.
 
-Costs are the [list prices of the API](https://platform.claude.com/docs/en/about-claude/pricing) of 2026-12-29. A model that is not in [`cct/prices.blood`](cct/prices.blood) gets the price of the newest model of its family.
+Costs are the [list prices of the API](https://platform.claude.com/docs/en/about-claude/pricing) of 2026-12-29. A model that is not in [`cct/prices.blood`](cct/prices.blood) gets the price of the newest model of its family. Fast mode counts double, as on that page. An answer that is in several files, because a session was copied or forked, counts once.
 
 ## Build
 

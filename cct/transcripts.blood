@@ -21,10 +21,11 @@ priv fn is_below_subagents(folder: str, path: str) -> bool {
     std.path.relative_in(std.path.host_flavor(), folder, path).replace("\\", "/").split("/").contains("subagents")
 }
 
-priv fn transcripts(folder: str, has_subagents: bool, since: Option<std.time.Timestamp>) -> Vec<Transcript> needs { std.sys.Fs } fails { Problem } {
+priv fn transcripts(folder: str, has_subagents: bool, since: Option<std.time.Timestamp>, mut faults: Vec<str>) -> Vec<Transcript> needs { std.sys.Fs } fails { Problem } {
     let found: Vec<Transcript> = []
-    let files = std.fs_ops.walk_dir(folder) catch { std.sys.IoError { path, kind } => fail problem("cannot list $path: ${kind.message()}") }
-    for file in files {
+    let walk = std.fs_ops.walk_dir_report(folder) catch { std.sys.IoError { path, kind } => fail problem("cannot list $path: ${kind.message()}") }
+    for path in walk.skipped { faults.push("$path cannot be listed") }
+    for file in walk.entries {
         if file.is_dir || !file.path.ends_with(".jsonl") { continue }
         let is_subagent = is_below_subagents(folder, file.path)
         if is_subagent && !has_subagents { continue }
@@ -36,6 +37,12 @@ priv fn transcripts(folder: str, has_subagents: bool, since: Option<std.time.Tim
     }
     found.sort_by { a, b => b.modified.ns.cmp(a.modified.ns).then(a.path.cmp(b.path)) }
     found
+}
+
+priv fn oldest_first(files: Vec<Transcript>) -> Vec<Transcript> {
+    let reversed = files.clone()
+    reversed.reverse()
+    reversed
 }
 
 priv fn each_line(path: str, see: (u64, [u8]) -> ()) needs { std.sys.Fs } fails { std.sys.IoError } {

@@ -26,12 +26,12 @@ Add `--json` for the full text of a cell and the path of the file. Add `--subage
 
 Four rules keep the numbers right:
 
-- Take tokens and cost from `answers`. A transcript repeats the tokens of an answer on each of its lines, and `answers` has each answer once.
+- Take tokens and cost from `answers`. A transcript repeats the tokens of an answer on each of its lines, and a copied or forked session repeats whole answers. `answers` has each answer once, in the oldest file.
 - `input_tokens`, `cache_write_5m`, `cache_write_1h` and `cache_read` are disjoint. The prompt of an answer is their sum, and each has its own price.
 - A session has several files when it was continued or had subagents. Join tables with `USING (file)`, and group by `session_id` for the whole session.
 - `cost_usd` is the list price of the API. A subscription does not bill it.
 
-The dialect has no `REGEXP`, no `WITH RECURSIVE` and no correlated subquery in `WHERE`. Use `LIKE`, `GLOB` or `cct grep`.
+The dialect has no `REGEXP` and no `WITH RECURSIVE`, and a correlated subquery works only in simple cases. Use `LIKE`, `GLOB`, a join or `cct grep`. A query such as `SELECT * FROM tool_calls` over all sessions needs too much memory, so name the columns or add a `LIMIT`.
 
 The most expensive sessions:
 

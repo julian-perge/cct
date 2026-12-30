@@ -43,7 +43,7 @@ const SCHEMA: str = """
         result_at TEXT,
         is_error INTEGER
     );
-    CREATE TABLE answers (       -- one row for each answer of the API, which is what it bills
+    CREATE TABLE answers (       -- one row for each answer of the API, in its oldest file when a session was copied
         file INTEGER,
         line INTEGER,
         session_id TEXT,
@@ -69,7 +69,7 @@ struct Rows {
     entries: Vec<bsqlite.OwnedVal> = []
     prompts: Vec<bsqlite.OwnedVal> = []
     tool_calls: Vec<bsqlite.OwnedVal> = []
-    answers: Vec<bsqlite.OwnedVal> = []
+    answers: Vec<(str, Vec<bsqlite.OwnedVal>)> = []
 }
 
 struct Call { place: Vec<bsqlite.OwnedVal>, id: str, name: str, input: bsqlite.OwnedVal }
@@ -91,11 +91,10 @@ priv fn needs_of(query: str) -> Needs {
 
 fn Needs.wanted(needs: Needs, filter: Filter) -> Wanted {
     if needs.sessions { return Wanted {} }
-    if needs.entries { return filter.wanted([]) }
     let kinds: Vec<str> = []
-    if needs.prompts || needs.tool_calls { kinds.push("user") }
-    if needs.answers || needs.tool_calls { kinds.push("assistant") }
-    filter.wanted(kinds)
+    if !needs.entries && (needs.prompts || needs.tool_calls) { kinds.push("user") }
+    if !needs.entries && (needs.answers || needs.tool_calls) { kinds.push("assistant") }
+    if needs.tool_calls || needs.answers { filter.wanted_in_any_folder(kinds) } else { filter.wanted(kinds) }
 }
 
 priv fn whole(count: u64) -> bsqlite.OwnedVal { .Int(count.to_i64()) }
@@ -177,7 +176,7 @@ priv fn rows_in(file: Transcript, number: u64, input_dir: str, filter: Filter, n
         }
     }
     if session.is_taken && session.end is .Some(_) { rows.sessions = session.values(file, number, input_dir) }
-    answers.by_id.for_each { _, answer => if filter.takes_answer(answer) { rows.answers.append_move(answer.values(number)) } }
+    answers.by_id.for_each { id, answer => if filter.takes_answer(answer) { rows.answers.push((id.clone(), answer.values(number))) } }
     for call in move calls {
         let result = results.lookup(call.id) ?? Result { at: .None, is_error: false, text: .Null }
         rows.tool_calls.append_move(call.place)
@@ -198,6 +197,7 @@ priv fn insert(mut db: bsqlite.Database, table: str, columns: u64, values: Vec<b
 
 priv fn fill(mut db: bsqlite.Database, files: Vec<Transcript>, input_dir: str, filter: Filter, needs: Needs, mut faults: Vec<str>) needs { std.sys.Fs, std.tasks.Tasks } fails { bsqlite.Error } {
     let _ = db.exec("BEGIN")?
+    let billed: Set<str> = Set.new()
     let from: u64 = 0
     while from < files.len() {
         let numbers = [i for i in from..std.num.min(from + FILES_AT_ONCE, files.len())]
@@ -206,7 +206,9 @@ priv fn fill(mut db: bsqlite.Database, files: Vec<Transcript>, input_dir: str, f
             insert(mut db, "entries", 7, rows.entries)?
             insert(mut db, "prompts", 7, rows.prompts)?
             insert(mut db, "tool_calls", 10, rows.tool_calls)?
-            insert(mut db, "answers", 12, rows.answers)?
+            let answers: Vec<bsqlite.OwnedVal> = []
+            for (id, values) in rows.answers { if billed.insert(id.clone()) { answers.append_cloned(values) } }
+            insert(mut db, "answers", 12, answers)?
         }
         from += FILES_AT_ONCE
     }
@@ -228,7 +230,7 @@ priv fn queried(files: Vec<Transcript>, input_dir: str, filter: Filter, query: s
     db.set_clock_wall_ns(std.sys.Clock.wall().ns)
     let _ = db.exec(SCHEMA)?
     let _ = db.query(query)?
-    fill(mut db, files, input_dir, filter, needs_of(query), mut faults)?
+    fill(mut db, oldest_first(files), input_dir, filter, needs_of(query), mut faults)?
     let found = db.query(query)?
     Table { columns: [column.name.clone() for column in found.columns], rows: [[value(cell) for cell in row.vals] for row in found.rows] }
 }
@@ -237,6 +239,7 @@ priv fn sql(files: Vec<Transcript>, input_dir: str, filter: Filter, query: str, 
     queried(files, input_dir, filter, query, mut faults) catch {
         bsqlite.Error.Sql { at } => fail problem("the query does not work from character ${at + 1} on: ${query[std.num.min(at, query.len())..]}")
         bsqlite.Error.NotFound => fail problem("the query names a table, a column or a function that does not exist. `$NAME sql` alone shows the tables.")
+        bsqlite.Error.ResourceLimit => fail problem("the query needs too much memory. Add a LIMIT, name the columns that you need, or narrow it with --since, --session or --cwd.")
         fault => fail problem("the query failed: ${bsqlite.error_text(fault)}. `$NAME sql` alone shows the tables.")
     }
 }

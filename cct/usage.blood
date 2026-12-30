@@ -29,26 +29,28 @@ priv fn spend_more(mut by_model: Map<str, Spend>, model: str, spend: Spend) {
     by_model.insert(model.clone(), joined)
 }
 
-priv fn usage_in(file: Transcript, filter: Filter) -> Part<Usage> needs { std.sys.Fs } {
+priv fn billed_in(file: Transcript, filter: Filter) -> Part<Map<str, Answer>> needs { std.sys.Fs } {
     let answers = Answers {}
     let faults: Vec<str> = []
-    file.each(filter.wanted(["assistant"]), mut faults) { entry => answers.see(entry) }
-    let found = Usage {}
-    answers.by_id.for_each { _, answer =>
-        if answer.model == "" || answer.model == "<synthetic>" || !filter.takes_answer(answer) { return }
-        found.first = earlier(found.first, answer.at)
-        found.last = later(found.last, answer.at)
-        spend_more(mut found.by_model, answer.model, answer.spend())
+    file.each(filter.wanted_in_any_folder(["assistant"]), mut faults) { entry => answers.see(entry) }
+    let found: Map<str, Answer> = Map.new()
+    answers.by_id.for_each { id, answer =>
+        if answer.model != "" && answer.model != "<synthetic>" && filter.takes_answer(answer) { found.insert(id.clone(), answer.clone()) }
     }
     Part { found, faults }
 }
 
+fn Usage.add(mut usage: Usage, answer: Answer) {
+    usage.first = earlier(usage.first, answer.at)
+    usage.last = later(usage.last, answer.at)
+    spend_more(mut usage.by_model, answer.model, answer.spend())
+}
+
 priv fn usage(files: Vec<Transcript>, filter: Filter, mut faults: Vec<str>) -> Usage needs { std.sys.Fs, std.tasks.Tasks } {
     let all = Usage {}
-    for part in joined(std.tasks.par_map_dynamic(files, 1) { file => usage_in(file, filter) }, mut faults) {
-        all.first = earlier(all.first, part.first)
-        all.last = later(all.last, part.last)
-        part.by_model.for_each { model, spend => spend_more(mut all.by_model, model, spend) }
+    let billed: Set<str> = Set.new()
+    for answers in joined(std.tasks.par_map_dynamic(oldest_first(files), 1) { file => billed_in(file, filter) }, mut faults) {
+        answers.for_each { id, answer => if billed.insert(id.clone()) { all.add(answer) } }
     }
     all.by_model.for_each { model, _ => if price_of(model) is .None { faults.push("no price for the model $model, so its cost is left out") } }
     all

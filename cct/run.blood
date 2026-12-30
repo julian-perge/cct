@@ -52,8 +52,8 @@ const HELP: str = """
 
     All times are UTC. A session id is cut to 8 characters in a table, except by `sessions`.
     cct reads the transcripts at each question, so an answer is never old. A line that is not
-    JSON is left out and named on stderr. A file that was last written before --since, or
-    before the oldest row that fits in the limit, is not read.
+    JSON is left out, and named on stderr when the question had to read it. A file that was last
+    written before --since, or before the oldest row that fits in the limit, is not read.
     """
 
 priv fn table_for(options: Options, files: Vec<Transcript>, filter: Filter, input_dir: str, mut faults: Vec<str>) -> Table needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Problem } {
@@ -107,8 +107,8 @@ priv fn answer(options: Options) needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
     let filter = filter_of(options, folder)?
     if options.no_subdirs { filter.has_subfolders = false }
     let input_dir = resolved(options.input_dir)?
-    let files = transcripts(input_dir, options.subagents || command == "report usage", filter.since)?
     let faults: Vec<str> = []
+    let files = transcripts(input_dir, options.subagents || command == "report usage", filter.since, mut faults)?
     if command == "report usage" {
         let usage = usage(files, filter, mut faults)
         for fault in faults { note(fault) }

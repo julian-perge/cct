@@ -38,8 +38,7 @@ priv fn loads_in(file: Transcript, filter: Filter) -> Part<Map<str, Load>> needs
     let loads: Map<str, Load> = Map.new()
     let answers = Answers {}
     let faults: Vec<str> = []
-    let wanted = Wanted { any: [r#""type":"assistant""#, r#""subtype":"compact_boundary""#], all: if filter.session == "" { [] } else { [filter.session.clone()] } }
-    file.each(wanted, mut faults) { entry =>
+    file.each(filter.wanted_in_any_folder(["assistant", "compact_boundary"]), mut faults) { entry =>
         answers.see(entry)
         if !is_same(entry.subtype, "compact_boundary") || !filter.takes(entry) { return }
         join(mut loads, std.text.from_utf8_lossy(entry.session), compaction(entry))

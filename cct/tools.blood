@@ -9,8 +9,8 @@ fn ToolFilter.takes(wanted: ToolFilter, name: str, input: str) -> bool {
 
 priv fn each_tool(file: Transcript, filter: Filter, tools: ToolFilter, mut faults: Vec<str>, see: (Entry, u64, str, str) -> ()) needs { std.sys.Fs } {
     let wanted = filter.wanted(["assistant"])
-    wanted.all.push(r#""type":"tool_use""#)
-    if tools.name != "" { wanted.all.push("\"name\":\"${escaped(tools.name)}\"") }
+    wanted.all.push("\"tool_use\"")
+    if tools.name != "" { wanted.all.push("\"${escaped(tools.name)}\"") }
     file.each(wanted, mut faults) { entry =>
         if !is_same(entry.kind, "assistant") || !filter.takes(entry) { return }
         each_block(entry.content(), "tool_use") { position, block =>

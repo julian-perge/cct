@@ -6,6 +6,7 @@ struct Answer {
     cwd: str
     at: Option<std.time.Timestamp>
     model: str
+    is_fast: bool
     is_finished: bool
     input: u64
     output: u64
@@ -30,6 +31,7 @@ priv fn answer_of(entry: Entry, message: std.json.Cursor) -> Option<Answer> {
         cwd: entry.text("cwd") ?? ""
         at: entry.at
         model: text_of(message, "model") ?? ""
+        is_fast: text_of(usage, "speed") == .Some("fast")
         is_finished: field_of(message, "stop_reason") is .Some(_)
         input: number_of(usage, "input_tokens") ?? 0
         output: number_of(usage, "output_tokens") ?? 0
