@@ -1,0 +1,112 @@
+namespace cct
+
+const PROJECTS: str = "/logs/projects"
+const ALPHA: str = "aaaaaaaa-1111-4111-8111-111111111111"
+const BETA: str = "bbbbbbbb-2222-4222-8222-222222222222"
+const ALPHA_FILE: str = "/logs/projects/-home-dev-alpha/aaaaaaaa-1111-4111-8111-111111111111.jsonl"
+const BETA_FILE: str = "/logs/projects/-home-dev-beta/bbbbbbbb-2222-4222-8222-222222222222.jsonl"
+const AGENT_FILE: str = "/logs/projects/-home-dev-alpha/aaaaaaaa-1111-4111-8111-111111111111/subagents/agent-a1b2c3.jsonl"
+
+bundle Quiet = { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic }
+
+struct Told { code: u8, out: str, err: str }
+
+priv fn line(session: str, cwd: str, at: str, more: str) -> str {
+    r#"{"parentUuid":null,"isSidechain":false,"cwd":CWD,"sessionId":"SESSION","version":"2.1.337","gitBranch":"main",MORE,"uuid":"u-AT","timestamp":"AT"}"#.replace("CWD", std.json.encode(cwd)).replace("SESSION", session).replace("MORE", more).replace("AT", at)
+}
+
+priv fn alpha(at: str, more: str) -> str { line(ALPHA, "/home/dev/alpha", "2026-11-01T$at.000Z", more) }
+
+priv fn beta(at: str, more: str) -> str { line(BETA, "/home/dev/beta", "2026-11-02T$at.000Z", more) }
+
+priv fn user(content: str) -> str { r#""type":"user","message":{"role":"user","content":CONTENT}"#.replace("CONTENT", content) }
+
+priv fn typed(source: str, content: str) -> str { r#""promptSource":"SOURCE",BODY"#.replace("SOURCE", source).replace("BODY", user(content)) }
+
+priv fn usage_json(input: u64, write: u64, read: u64, output: u64) -> str {
+    r#""usage":{"input_tokens":INPUT,"cache_creation_input_tokens":WRITE,"cache_read_input_tokens":READ,"output_tokens":OUTPUT}"#.replace("INPUT", "$input").replace("WRITE", "$write").replace("READ", "$read").replace("OUTPUT", "$output")
+}
+
+priv fn assistant(id: str, stop: str, usage: str, content: str) -> str {
+    r#""type":"assistant","message":{"id":"ID","type":"message","role":"assistant","model":"claude-fable-5-2","content":[CONTENT],"stop_reason":STOP,USAGE}"#.replace("ID", id).replace("STOP", stop).replace("USAGE", usage).replace("CONTENT", content)
+}
+
+priv fn tool(id: str, name: str, input: str) -> str { r#"{"type":"tool_use","id":"ID","name":"NAME","input":INPUT}"#.replace("ID", id).replace("NAME", name).replace("INPUT", input) }
+
+priv fn result(id: str, content: str) -> str { user(r#"[{"tool_use_id":"ID","type":"tool_result","content":CONTENT}]"#.replace("ID", id).replace("CONTENT", content)) }
+
+priv fn alpha_lines() -> Vec<str> {
+    [
+        r#"{"type":"ai-title","sessionId":"SESSION","aiTitle":"Add a login page"}"#.replace("SESSION", ALPHA)
+        alpha("10:00:00", typed("typed", r#""<system-reminder>\nToday is a test day.\n</system-reminder>\nAdd a login page""#))
+        alpha("10:00:05", assistant("msg_a1", "null", usage_json(100, 300, 2000, 50), r#"{"type":"text","text":"I will read the config file first."}"#))
+        alpha("10:00:06", assistant("msg_a1", r#""tool_use""#, usage_json(100, 300, 2000, 50), tool("t1", "Read", r#"{"file_path":"/home/dev/alpha/config.toml"}"#)))
+        alpha("10:00:07", result("t1", r#""port = 8080""#))
+        alpha("10:00:10", assistant("msg_a2", r#""tool_use""#, usage_json(200, 800, 5000, 70), tool("t2", "Bash", r#"{"command":"git push --dry-run","description":"Show what a push sends"}"#)))
+        alpha("10:00:12", result("t2", r#"[{"type":"text","text":"nothing to push"}]"#))
+        alpha("10:00:15", assistant("msg_a3", r#""tool_use""#, usage_json(150, 100, 3000, 30), tool("t3", "Bash", r#"{"command":"ls src"}"#)))
+        alpha("10:00:16", r#""type":"user","message":{"role":"user","content":[{"tool_use_id":"t3","type":"tool_result","content":"no such folder","is_error":true}]}"#)
+        alpha("10:05:00", r#""type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":6100}"#)
+        alpha("10:05:30", typed("system", r#""A hook wrote this line, not the user.""#))
+        alpha("10:06:00", typed("queued", r#"[{"type":"text","text":"<system-reminder>\nA hook ran.\n</system-reminder>"},{"type":"text","text":"Now add the logout button"}]"#))
+        alpha("10:06:10", assistant("msg_a4", r#""end_turn""#, usage_json(120, 50, 1500, 40), r#"{"type":"text","text":"The logout button is in place."}"#))
+    ]
+}
+
+priv fn beta_lines() -> Vec<str> {
+    [
+        r#"{"type":"custom-title","sessionId":"SESSION","customTitle":"Beta cleanup"}"#.replace("SESSION", BETA)
+        r#"{"type":"ai-title","sessionId":"SESSION","aiTitle":"Remove dead code"}"#.replace("SESSION", BETA)
+        beta("09:00:00", typed("typed", r#""Remove the unused helper in util.py. It's dead code.""#))
+        beta("09:00:08", assistant("msg_b1", r#""tool_use""#, usage_json(300, 200, 4000, 60), tool("t4", "Edit", r#"{"file_path":"/home/dev/beta/util.py"}"#)))
+        beta("09:00:09", result("t4", r#""The file was updated.""#))
+        beta("09:00:20", assistant("msg_b2", r#""end_turn""#, usage_json(100, 100, 4400, 35), r#"{"type":"text","text":"The unused helper is gone.\nThe Login page of alpha still needs a test."}"#))
+    ]
+}
+
+priv fn agent_lines() -> Vec<str> {
+    [
+        alpha("10:00:20", user(r#""Find every use of the logout route""#))
+        alpha("10:00:22", assistant("msg_s1", r#""tool_use""#, usage_json(400, 600, 8000, 20), tool("t5", "Grep", r#"{"pattern":"logout"}"#)))
+        alpha("10:00:24", result("t5", r#""app.py:12""#))
+        alpha("10:00:30", assistant("msg_s2", r#""end_turn""#, usage_json(100, 0, 8500, 25), r#"{"type":"text","text":"The subagent found two uses of the logout route."}"#))
+    ]
+}
+
+priv fn write_log(path: str, lines: Vec<str>, modified: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str("${std.text.join(lines, "\n")}\n"))?
+    std.sys.Fs.set_times(path, .Omit, .At(std.time.parse_rfc3339(modified)?))?
+}
+
+priv fn stage() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    write_log(ALPHA_FILE, alpha_lines(), "2026-11-01T10:06:10Z")?
+    write_log(AGENT_FILE, agent_lines(), "2026-11-01T10:00:30Z")?
+    write_log(BETA_FILE, beta_lines(), "2026-11-02T09:00:20Z")?
+}
+
+priv fn ask(args: str) -> Told needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let words: Vec<str> = ["--input-dir", PROJECTS]
+    words.append_move(args.split("|"))
+    let code = run(words)
+    let out = std.sys.Stdio.Capture.stdout_text()?
+    let err = std.sys.Stdio.Capture.stderr_text()?
+    if !(std.path.host_flavor() is .Windows) { return Told { code, out, err } }
+    Told { code, out: out.replace("\\\\", "/"), err: err.replace("\\", "/") }
+}
+
+priv fn column(args: str, name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed, std.json.Bad } {
+    let values: Vec<str> = []
+    for line in ask("$args|--json")?.out.lines() {
+        match std.json.Value.parse(line)?.get_view(name) { .Some(.Str(text)) => values.push(text.clone()), .Some(other) => values.push(other.encode()), .None => values.push("no $name") }
+    }
+    std.text.join(values, ",")
+}
+
+priv fn at_path(value: std.json.Value, path: Vec<str>) -> str {
+    if path.is_empty() { return value.encode() }
+    let next = if is_number(path[0]) { value.at_view(std.num.parse_u64(path[0]) ?? 0) } else { value.get_view(path[0]) }
+    if next is .Some(found) { at_path(found, path.slice(1, path.len())) } else { "no ${path[0]}" }
+}

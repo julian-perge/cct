@@ -1,0 +1,73 @@
+namespace cct
+
+struct Price { model: str, input: f64, cache_5m: f64, cache_1h: f64, cache_read: f64, output: f64 }
+
+const LONG_PROMPT: u64 = 100_000
+const FAST: f64 = 2.0
+const MILLION: f64 = 1_000_000.0
+
+// The prices of 2026-12-29 in US dollars for a million tokens, from https://platform.claude.com/docs/en/about-claude/pricing, which no longer lists the models before Claude 4.
+const PRICES: [Price; 28] = [
+    Price { model: "claude-fable-5-2", input: 8.0, cache_5m: 10.0, cache_1h: 16.0, cache_read: 0.2, output: 40.0 }
+    Price { model: "claude-fable-5-1", input: 10.0, cache_5m: 12.5, cache_1h: 20.0, cache_read: 0.25, output: 50.0 }
+    Price { model: "claude-fable-5", input: 10.0, cache_5m: 12.5, cache_1h: 20.0, cache_read: 1.0, output: 50.0 }
+    Price { model: "claude-mythos-5-2", input: 8.0, cache_5m: 10.0, cache_1h: 16.0, cache_read: 0.2, output: 40.0 }
+    Price { model: "claude-mythos-5-1", input: 10.0, cache_5m: 12.5, cache_1h: 20.0, cache_read: 0.25, output: 50.0 }
+    Price { model: "claude-mythos-5", input: 10.0, cache_5m: 12.5, cache_1h: 20.0, cache_read: 1.0, output: 50.0 }
+    Price { model: "claude-opus-5-6", input: 4.0, cache_5m: 5.0, cache_1h: 8.0, cache_read: 0.2, output: 20.0 }
+    Price { model: "claude-opus-5-5", input: 4.0, cache_5m: 5.0, cache_1h: 8.0, cache_read: 0.2, output: 20.0 }
+    Price { model: "claude-opus-5", input: 5.0, cache_5m: 6.25, cache_1h: 10.0, cache_read: 0.5, output: 25.0 }
+    Price { model: "claude-opus-4-8", input: 5.0, cache_5m: 6.25, cache_1h: 10.0, cache_read: 0.5, output: 25.0 }
+    Price { model: "claude-opus-4-7", input: 5.0, cache_5m: 6.25, cache_1h: 10.0, cache_read: 0.5, output: 25.0 }
+    Price { model: "claude-opus-4-6", input: 5.0, cache_5m: 6.25, cache_1h: 10.0, cache_read: 0.5, output: 25.0 }
+    Price { model: "claude-opus-4-5", input: 5.0, cache_5m: 6.25, cache_1h: 10.0, cache_read: 0.5, output: 25.0 }
+    Price { model: "claude-opus-4-1", input: 15.0, cache_5m: 18.75, cache_1h: 30.0, cache_read: 1.5, output: 75.0 }
+    Price { model: "claude-opus-4-0", input: 15.0, cache_5m: 18.75, cache_1h: 30.0, cache_read: 1.5, output: 75.0 }
+    Price { model: "claude-opus-4", input: 15.0, cache_5m: 18.75, cache_1h: 30.0, cache_read: 1.5, output: 75.0 }
+    Price { model: "claude-sonnet-5-6", input: 2.0, cache_5m: 2.5, cache_1h: 4.0, cache_read: 0.1, output: 10.0 }
+    Price { model: "claude-sonnet-5-5", input: 2.0, cache_5m: 2.5, cache_1h: 4.0, cache_read: 0.1, output: 10.0 }
+    Price { model: "claude-sonnet-5", input: 2.0, cache_5m: 2.5, cache_1h: 4.0, cache_read: 0.2, output: 10.0 }
+    Price { model: "claude-sonnet-4-6", input: 3.0, cache_5m: 3.75, cache_1h: 6.0, cache_read: 0.3, output: 15.0 }
+    Price { model: "claude-sonnet-4-5", input: 3.0, cache_5m: 3.75, cache_1h: 6.0, cache_read: 0.3, output: 15.0 }
+    Price { model: "claude-sonnet-4-0", input: 3.0, cache_5m: 3.75, cache_1h: 6.0, cache_read: 0.3, output: 15.0 }
+    Price { model: "claude-sonnet-4", input: 3.0, cache_5m: 3.75, cache_1h: 6.0, cache_read: 0.3, output: 15.0 }
+    Price { model: "claude-3-7-sonnet", input: 3.0, cache_5m: 3.75, cache_1h: 6.0, cache_read: 0.3, output: 15.0 }
+    Price { model: "claude-haiku-5-5", input: 0.1, cache_5m: 0.125, cache_1h: 0.2, cache_read: 0.01, output: 0.5 }
+    Price { model: "claude-haiku-4-5", input: 1.0, cache_5m: 1.25, cache_1h: 2.0, cache_read: 0.1, output: 5.0 }
+    Price { model: "claude-3-5-haiku", input: 0.8, cache_5m: 1.0, cache_1h: 1.6, cache_read: 0.08, output: 4.0 }
+    Price { model: "claude-3-haiku", input: 0.25, cache_5m: 0.3, cache_1h: 0.5, cache_read: 0.03, output: 1.25 }
+]
+const LONG_HAIKU: Price = Price { model: "claude-haiku-5-5", input: 0.5, cache_5m: 0.625, cache_1h: 1.0, cache_read: 0.05, output: 2.5 }
+const FAMILIES: [str; 5] = ["fable", "mythos", "opus", "sonnet", "haiku"]
+
+priv fn is_number(text: str) -> bool {
+    for byte in std.bytes.of_str(text) { if byte < '0' || byte > '9' { return false } }
+    text != ""
+}
+
+priv fn without_date(model: str) -> str {
+    let .Ok(at) = try std.text.rfind(model, "-") else { return model.clone() }
+    let last = model[at + 1..]
+    if last.len() == 8 && is_number(last) { model[..at].clone() } else { model.clone() }
+}
+
+priv fn price_of(model: str) -> Option<Price> {
+    let name = without_date(model)
+    for price in PRICES { if price.model == name { return .Some(price.clone()) } }
+    for family in FAMILIES {
+        if !std.text.lower(name).contains(family) { continue }
+        for price in PRICES { if price.model.contains(family) { return .Some(price.clone()) } }
+    }
+    .None
+}
+
+fn Answer.cost(answer: Answer) -> f64 {
+    let .Some(listed) = price_of(answer.model) else { return 0.0 }
+    let price = if listed.model == LONG_HAIKU.model && answer.prompt_tokens() > LONG_PROMPT { LONG_HAIKU } else { listed }
+    let sum = answer.input.to_f64() * price.input
+        + answer.output.to_f64() * price.output
+        + answer.cache_5m.to_f64() * price.cache_5m
+        + answer.cache_1h.to_f64() * price.cache_1h
+        + answer.cache_read.to_f64() * price.cache_read
+    (if answer.is_fast { FAST * sum } else { sum }) / MILLION
+}

@@ -1,0 +1,79 @@
+namespace cct
+
+struct Load {
+    last: Option<std.time.Timestamp> = .None
+    has_answer: bool = false
+    peak: u64 = 0
+    output: u64 = 0
+    compactions: u64 = 0
+    largest: Option<u64> = .None
+    triggers: Vec<str> = []
+}
+
+fn Load.join(mut load: Load, other: Load) {
+    load.last = later(load.last, other.last)
+    load.has_answer = load.has_answer || other.has_answer
+    load.peak = std.num.max(load.peak, other.peak)
+    load.output += other.output
+    load.compactions += other.compactions
+    if other.largest is .Some(tokens) { load.largest = .Some(std.num.max(tokens, load.largest ?? 0)) }
+    for trigger in other.triggers { if !load.triggers.contains(trigger) { load.triggers.push(trigger.clone()) } }
+}
+
+priv fn join(mut loads: Map<str, Load>, session: str, load: Load) {
+    let joined = loads.get_cloned(session) ?? Load {}
+    joined.join(load)
+    loads.insert(session.clone(), joined)
+}
+
+priv fn compaction(entry: Entry) -> Load {
+    let load = Load { compactions: 1 }
+    let .Some(details) = field_of(entry.fields, "compactMetadata") else { return load }
+    load.largest = number_of(details, "preTokens")
+    if text_of(details, "trigger") is .Some(trigger) { load.triggers.push(trigger) }
+    load
+}
+
+priv fn loads_in(file: Transcript, filter: Filter) -> Part<Map<str, Load>> needs { std.sys.Fs } {
+    let loads: Map<str, Load> = Map.new()
+    let answers = Answers {}
+    let faults: Vec<str> = []
+    file.each(filter.wanted_in_any_folder(["assistant", "compact_boundary"]), mut faults) { entry =>
+        answers.see(entry)
+        if !is_same(entry.subtype, "compact_boundary") || !filter.takes(entry) { return }
+        join(mut loads, std.text.from_utf8_lossy(entry.session), compaction(entry))
+    }
+    answers.by_id.for_each { _, answer =>
+        if !filter.takes_answer(answer) { return }
+        join(mut loads, answer.session, Load { last: answer.at, has_answer: true, peak: answer.prompt_tokens(), output: answer.output })
+    }
+    Part { found: loads, faults }
+}
+
+fn Load.cells(load: Load, session: str) -> Vec<std.json.Value> {
+    let triggers = load.triggers.clone()
+    triggers.sort()
+    [
+        .Str(session.clone())
+        minute_or_null(load.last)
+        std.json.Value.from_u64(load.peak)
+        std.json.Value.from_u64(load.output)
+        std.json.Value.from_u64(load.compactions)
+        if load.largest is .Some(tokens) { std.json.Value.from_u64(tokens) } else { std.json.Value.Null }
+        if triggers.is_empty() { std.json.Value.Null } else { .Str(std.text.join(triggers, ",")) }
+    ]
+}
+
+priv fn context(files: Vec<Transcript>, filter: Filter, most: u64, mut faults: Vec<str>) -> Table needs { std.sys.Fs, std.tasks.Tasks } {
+    let all: Map<str, Load> = Map.new()
+    for loads in joined(std.tasks.par_map_dynamic(files, 1) { file => loads_in(file, filter) }, mut faults) {
+        loads.for_each { session, load => join(mut all, session, load) }
+    }
+    let ranked = [entry for entry in move all.into_entries() if entry.1.has_answer]
+    ranked.sort_by { a, b => nanoseconds(b.1.last).cmp(nanoseconds(a.1.last)).then(a.0.cmp(b.0)) }
+    if most > 0 { ranked.truncate(most) }
+    Table {
+        columns: ["session_id", "last_utc", "peak_ctx", "out_tok", "compactions", "max_pre", "triggers"],
+        rows: [entry.1.cells(entry.0) for entry in ranked],
+    }
+}

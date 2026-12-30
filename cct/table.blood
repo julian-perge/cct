@@ -1,0 +1,79 @@
+namespace cct
+
+const SHORT_SESSION: u64 = 8
+
+struct Table { columns: Vec<str>, rows: Vec<Vec<std.json.Value>> }
+
+priv fn first(text: str, count: u64) -> str {
+    let seen: u64 = 0
+    for at in 0..text.len() {
+        if !text.is_char_boundary(at) { continue }
+        if seen == count { return text[..at].clone() }
+        seen += 1
+    }
+    text.clone()
+}
+
+priv fn is_space(letter: u32) -> bool {
+    letter == 32 || letter >= 9 && letter <= 13 || letter >= 28 && letter <= 31 || letter > 127 && std.text.is_whitespace(std.text.Char(letter))
+}
+
+priv fn one_line(text: str) -> str {
+    let line = ""
+    let is_apart = false
+    for letter in text.chars() {
+        if is_space(letter) {
+            is_apart = line != ""
+            continue
+        }
+        if is_apart { line.push(" ") }
+        is_apart = false
+        line.push_scalar(letter)
+    }
+    line
+}
+
+priv fn shown(value: std.json.Value) -> str {
+    match value {
+        .Null => "",
+        .Str(text) => one_line(text),
+        other => other.encode(),
+    }
+}
+
+priv fn cell(column: str, value: std.json.Value, width: u64, has_short_session: bool) -> str {
+    let text = shown(value)
+    if column == "session_id" && has_short_session { return first(text, SHORT_SESSION) }
+    if width == 0 || column == "project_folder" || column == "cwd" || std.text.char_count(text) <= width { return text }
+    "${first(text, width)}..."
+}
+
+priv fn aligned(cells: Vec<str>, widths: Vec<u64>) -> str {
+    let line = ""
+    for i in 0..cells.len() {
+        if i > 0 { line.push("  ") }
+        line.push(cells[i])
+        line.push(" ".repeat(widths[i] - std.text.char_count(cells[i])))
+    }
+    std.text.trim_end(line)
+}
+
+fn Table.text(table: Table, width: u64, has_short_session: bool) -> str {
+    let shown = [i for i in 0..table.columns.len() if table.columns[i] != "file_path"]
+    let lines: Vec<Vec<str>> = [[table.columns[i].clone() for i in shown]]
+    for row in table.rows { lines.push([cell(table.columns[i], row[i], width, has_short_session) for i in shown]) }
+    let widths = Vec.filled(shown.len(), 0u64)
+    for line in lines {
+        for i in 0..line.len() { widths[i] = std.num.max(widths[i], std.text.char_count(line[i])) }
+    }
+    std.text.join([aligned(line, widths) for line in lines], "\n")
+}
+
+fn Table.json(table: Table) -> str {
+    let lines: Vec<str> = []
+    for row in table.rows {
+        let fields: Vec<str> = ["${std.json.encode(table.columns[i])}: ${row[i].encode()}" for i in 0..row.len()]
+        lines.push("{${std.text.join(fields, ", ")}}")
+    }
+    std.text.join(lines, "\n")
+}

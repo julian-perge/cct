@@ -1,0 +1,245 @@
+namespace cct
+
+test "each command answers from the transcripts" {
+    provide { Quiet } {
+        stage()?
+        for (args, name, values) in [
+            ("sessions", "session_id", "$BETA,$ALPHA")
+            ("sessions", "title", "Beta cleanup,Add a login page")
+            ("sessions", "entries", "6,13")
+            ("sessions", "cwd", "/home/dev/beta,/home/dev/alpha")
+            ("sessions", "started_utc", "2026-11-02 09:00,2026-11-01 10:00")
+            ("sessions", "ended_utc", "2026-11-02 09:00,2026-11-01 10:06")
+            ("sessions", "file_path", "$BETA_FILE,$ALPHA_FILE")
+            ("sessions|--subagents", "subagent", "false,false,true")
+            ("sessions|--since|2026-11-02", "session_id", BETA)
+            ("sessions|--since|2026-11-01T10:06", "session_id", "$BETA,$ALPHA")
+            ("sessions|--since|2026-11-01T10:07", "session_id", BETA)
+            ("sessions|--cwd|/home/dev/alpha", "session_id", ALPHA)
+            ("sessions|--cwd|/home/dev", "session_id", "")
+            ("sessions|--cwd|/home/dev/beta|--since|2026-11-02T09:00", "title", "Beta cleanup")
+            ("sessions|--limit|1", "session_id", BETA)
+            ("sessions|--limit|0", "session_id", "$BETA,$ALPHA")
+            ("find|/home/dev/alpha/", "project_folder", "$PROJECTS/-home-dev-alpha")
+            ("find|/home/dev/alpha/", "sessions", "1")
+            ("find|/home/dev/alpha/", "last_utc", "2026-11-01 10:06")
+            ("find|/home/dev/alpha|--subagents", "project_folder", "$PROJECTS/-home-dev-alpha")
+            ("find|/home/dev/alpha|--subagents", "sessions", "1")
+            ("find|/home/dev/alpha|--since|2026-11-01T10:07", "sessions", "")
+            ("find|/home/dev/beta|--session|aaaa", "sessions", "")
+            ("prompts", "prompt", "Add a login page,Now add the logout button,Remove the unused helper in util.py. It's dead code.")
+            ("prompts|--limit|2", "session_id", "$ALPHA,$BETA")
+            ("prompts|--session|aaaaaaaa", "source", "typed,queued")
+            ("prompts|--session|aaaaaaaa", "line", "2,12")
+            (r"tools|--name|Bash|--match|git\s+push", "session_id", ALPHA)
+            (r"tools|--name|Edit|--match|git\s+push", "session_id", "")
+            ("tools", "name", "Edit,Bash,Bash,Read")
+            ("tools|--session|aaaaaaaa", "line", "8,6,4")
+            ("tools|--name|Read", "input", r#"{"file_path":"/home/dev/alpha/config.toml"}"#)
+            ("tools|--count", "name", "Bash,Edit,Read")
+            ("tools|--count", "calls", "2,1,1")
+            ("tools|--count|--limit|1", "name", "Bash")
+            ("tools|--count|--session|aaaaaaaa|--subagents", "name", "Bash,Grep,Read")
+            ("context", "session_id", "$BETA,$ALPHA")
+            ("context|--session|aaaaaaaa", "peak_ctx", "6000")
+            ("context|--session|aaaaaaaa", "out_tok", "190")
+            ("context|--session|aaaaaaaa", "compactions", "1")
+            ("context|--session|aaaaaaaa", "max_pre", "6100")
+            ("context|--session|aaaaaaaa", "triggers", "auto")
+            ("context|--session|bbbbbbbb", "max_pre", "null")
+            ("context|--session|aaaaaaaa|--subagents", "peak_ctx", "9000")
+            ("context|--session|aaaaaaaa|--subagents", "out_tok", "235")
+            ("context|--since|2026-11-01T10:06", "out_tok", "95,40")
+            ("grep|login", "role", "user")
+            ("grep|-i|login", "session_id", "$BETA,$ALPHA")
+            ("grep|-i|login|--role|assistant", "session_id", BETA)
+            ("grep|It's dead", "session_id", BETA)
+            ("grep|logout route", "role", "")
+            ("grep|logout route|--subagents", "role", "assistant,user")
+            ("grep|8080", "role", "")
+        ] { assert column(args, name)? == values }
+    }
+}
+
+test "a table cuts its cells and the session ids" {
+    provide { Quiet } {
+        stage()?
+        assert ask("tools|--session|bbbbbbbb|--width|9")?.out == "ts_utc            session_id  line  name  input\n2026-11-0...      bbbbbbbb    4     Edit  {\"file_pa...\n".replace("ts_utc            ", "ts_utc        ").replace("2026-11-0...      ", "2026-11-0...  ")
+        assert ask("sessions|--limit|1")?.out == "session_id                            started_utc       ended_utc         entries  cwd             title\n$BETA  2026-11-02 09:00  2026-11-02 09:00  6        /home/dev/beta  Beta cleanup\n"
+        assert ask("sessions|--limit|1")?.err == "cct: 1 rows, the limit. Raise it with --limit.\n"
+        let long = "x".repeat(120)
+        write_log(BETA_FILE, [beta("09:00:00", typed("typed", "\"$long\\n $long\""))], "2026-11-02T09:00:20Z")?
+        assert ask("prompts|--session|bbbbbbbb")?.out.lines()[1].ends_with("  ${"x".repeat(100)}...")
+        write_log(ALPHA_FILE, [alpha("10:00:00", typed("typed", "\"ééééé ééééé\""))], "2026-11-01T10:00:00Z")?
+        assert ask("prompts|--session|aaaaaaaa|--width|11")?.out.lines()[1].ends_with("  ééééé ééééé") && ask("prompts|--session|aaaaaaaa|--width|10")?.out.lines()[1].ends_with("  ééééé éééé...")
+        assert ask("prompts|--session|bbbbbbbb|--width|0")?.out.lines()[1].ends_with("  $long $long")
+    }
+}
+
+test "a hit is shown with sixty characters around it on its line" {
+    provide { Quiet } {
+        let text = "above\\n${"é".repeat(70)}needle${"ü".repeat(70)}\\nbelow"
+        write_log(BETA_FILE, [beta("09:00:00", user("\"$text\""))], "2026-11-02T09:00:20Z")?
+        assert column("grep|needle", "hit")? == "${"é".repeat(60)}needle${"ü".repeat(60)}"
+        assert column("grep|^above", "hit")? == "above"
+    }
+}
+
+test "a line that is not JSON is told, and the others count" {
+    provide { Quiet } {
+        let whole = std.text.join(beta_lines(), "\n")
+        write_log(BETA_FILE, [whole.clone(), whole[..60].clone(), "\0\0\0", "", "\0${beta("09:01:00", user("\"after\""))}"], "2026-11-02T09:01:00Z")?
+        let told = ask("sessions|--json")?
+        assert told.code == 0 && told.out.contains("\"entries\": 7,") && told.out.contains("\"ended_utc\": \"2026-11-02 09:01\"")
+        assert told.err == "cct: $BETA_FILE:7 is not JSON\n"
+        assert ask("tools")?.err == "cct: $BETA_FILE:7 is not JSON\n"
+        std.sys.Fs.write(BETA_FILE, std.bytes.of_str(whole[..whole.len() - 1]))?
+        assert ask("prompts")?.err == "cct: $BETA_FILE:6 is not JSON\n"
+        std.sys.Fs.write(BETA_FILE, std.bytes.of_str(whole.replace("\n", "\r\n")))?
+        assert ask("sessions|--json")?.out.contains("\"entries\": 6,") && ask("sessions")?.err == ""
+        std.sys.Fs.write(BETA_FILE, std.bytes.of_str("$whole x\n${beta_lines()[2]} {}"))?
+        assert ask("sessions")?.err.lines().len() == 2
+    }
+}
+
+test "only the entry itself decides what it is, not a text inside it" {
+    provide { Quiet } {
+        let two = "${tool("t1", "Bash", r#"{"command":"ls"}"#)},${tool("t2", "Read", r#"{"path":"x"}"#)}"
+        write_log(BETA_FILE, [
+            beta("09:00:00", user(r#""needle""#))
+            beta("09:00:01", r#""type":"progress","data":{"type":"user"},"message":{"role":"user","content":"needle"}"#)
+            beta("09:00:02", assistant("m1", "null", usage_json(1, 0, 0, 1), two))
+            r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-02T10:00:00.000Z","sessionId":"SESSION"}"#.replace("SESSION", BETA)
+        ], "2026-11-02T10:00:00Z")?
+        assert column("grep|needle", "line")? == "1"
+        assert column("tools|--name|Bash", "name")? == "Bash" && column("tools", "name")? == "Read,Bash"
+        assert column("sessions", "ended_utc")? == "2026-11-02 09:00" && column("sessions", "entries")? == "4"
+    }
+}
+
+test "rows of the same moment are ordered by their line, and triggers by their name" {
+    provide { Quiet } {
+        let compacted = r#""type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"TRIGGER","preTokens":TOKENS}"#
+        write_log(BETA_FILE, [
+            beta("09:00:00", assistant("m1", "null", usage_json(9, 0, 0, 1), tool("t1", "Read", "{}")))
+            beta("09:00:00", assistant("m2", "null", usage_json(5, 0, 0, 1), tool("t2", "Edit", "{}")))
+            beta("09:00:01", compacted.replace("TRIGGER", "manual").replace("TOKENS", "70"))
+            beta("09:00:02", compacted.replace("TRIGGER", "auto").replace("TOKENS", "60"))
+        ], "2026-11-02T09:00:02Z")?
+        assert column("tools", "name")? == "Edit,Read" && column("context", "triggers")? == "auto,manual"
+        assert column("context", "max_pre")? == "70" && column("context", "peak_ctx")? == "9" && column("context", "compactions")? == "2"
+    }
+}
+
+test "white space between the parts of an entry changes nothing" {
+    provide { Quiet } {
+        let spaced = [std.json.format_pretty(line)?.replace("\n", " ") for line in alpha_lines()]
+        write_log(ALPHA_FILE, spaced, "2026-11-01T10:06:10Z")?
+        assert column("prompts|--session|aaaa", "source")? == "typed,queued" && column("tools|--name|Bash|--cwd|/home/dev/alpha", "line")? == "8,6"
+        assert column("context", "compactions")? == "1"
+    }
+}
+
+test "a file counts only while it can hold an answer" {
+    provide { Quiet } {
+        stage()?
+        for i in 0..20 { write_log("$PROJECTS/-old/old-$i.jsonl", [line("old-$i", "/old", "2026-10-01T10:00:00.000Z", typed("typed", "\"old\"")), "cut"], "2026-10-01T10:00:00Z")? }
+        assert ask("prompts|--limit|3")?.err.lines().len() == FIRST_FILES - 2 + 1
+        assert ask("prompts|--limit|4")?.err.lines().len() == 21
+        assert ask("sessions|--since|2026-11-01|--limit|0")?.err == ""
+        std.sys.Fs.set_times(ALPHA_FILE, .Omit, .At(std.time.parse_rfc3339("2026-11-01T10:05:20Z")?))?
+        assert column("prompts|--since|2026-11-01T10:06|--session|aaaaaaaa", "prompt")? == "Now add the logout button"
+    }
+}
+
+test "a journal and another ending are no transcripts" {
+    provide { Quiet } {
+        stage()?
+        write_log("$PROJECTS/-home-dev-alpha/$ALPHA/subagents/workflows/wf_1/journal.jsonl", [r#"{"type":"started","agentId":"x"}"#], "2026-11-03T10:00:00Z")?
+        write_log("$PROJECTS/-home-dev-alpha/$ALPHA/subagents/workflows/wf_1/agent-d4.jsonl", [alpha("11:00:00", user("\"deep\""))], "2026-11-03T10:00:00Z")?
+        write_log("$PROJECTS/-home-dev-alpha/notes.json", [alpha("12:00:00", user("\"no\""))], "2026-11-03T10:00:00Z")?
+        assert column("sessions|--subagents", "ended_utc")? == "2026-11-02 09:00,2026-11-01 11:00,2026-11-01 10:06,2026-11-01 10:00"
+        assert column("find|/home/dev/alpha|--subagents", "project_folder")? == "$PROJECTS/-home-dev-alpha"
+        assert column("sessions", "session_id")? == "$BETA,$ALPHA"
+    }
+}
+
+test "a working folder of Windows is found" {
+    provide { Quiet } {
+        write_log("$PROJECTS/C--Users-me-code-x/w.jsonl", [line("w", r"C:\Users\me\code\x", "2026-11-05T10:00:00.000Z", typed("typed", "\"hello\"")), line("w", r"C:\Users\me\code\x\sub", "2026-11-05T10:01:00.000Z", assistant("m", "null", usage_json(1, 2, 3, 4), ""))], "2026-11-05T10:01:00Z")?
+        assert column(r"find|C:\Users\me\code\x", "project_folder")? == "$PROJECTS/C--Users-me-code-x"
+        assert column(r"prompts|--cwd|C:\Users\me\code\x\", "prompt")? == "hello"
+        assert ask(r"report usage|--project|C:\Users\me\code\x".replace("report usage", "report|usage"))?.out.contains("claude-fable-5-2  1 ")
+        assert ask(r"report|usage|--no-subdirs|--project|C:\Users\me\code\x")?.err == "cct: no answers of a model\n"
+    }
+}
+
+test "the home folder stands for a tilde, and a relative folder is resolved" {
+    provide { Quiet } {
+        std.sys.Env.Test.set("HOME", "/home/dev")
+        stage()?
+        assert column("sessions|--cwd|~/alpha", "session_id")? == ALPHA
+        std.sys.Env.Test.set("HOME", r"C:\Users\me")
+        write_log("$PROJECTS/C--Users-me-x/w.jsonl", [line("w", r"C:\Users\me\x", "2026-11-05T10:00:00.000Z", user("\"hi\""))], "2026-11-05T10:00:00Z")?
+        assert column("sessions|--cwd|~/x", "session_id")? == "w"
+        std.sys.Env.Test.set("HOME", "/home/dev")
+        write_log("/home/dev/.claude/projects/-x/s.jsonl", beta_lines(), "2026-11-02T09:00:20Z")?
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run(["sessions", "--json"]) == 0 && std.sys.Stdio.Capture.stdout_text()?.contains(BETA)
+    }
+}
+
+test "a wrong call is refused with its reason" {
+    provide { Quiet } {
+        stage()?
+        for (args, why) in [
+            ("sesions", "'sesions' is not a command. Choose from find, sessions")
+            ("report", "'report' is not a command")
+            ("sessions|x", "unrecognized arguments: x")
+            ("report|usage|x|y", "unrecognized arguments: x y")
+            ("sessions|--name|Bash", "--name does not belong to sessions, which takes ")
+            ("tools|-i", "--ignore-case does not belong to tools")
+            ("context|--count", "--count does not belong to context")
+            ("report|usage|--since|2026-11-01", "--since does not belong to report usage")
+            ("sessions|--all", "--all does not belong to sessions")
+            ("sql|select 1|--limit|3", "--limit does not belong to sql")
+            ("grep", "grep needs a REGEX")
+            ("grep|a|--role|system", "--role takes user or assistant")
+            ("find|/a|--cwd|/b", "name the working folder once")
+            ("report|usage|--all|--no-subdirs", "--all takes neither --project nor --no-subdirs")
+            ("sessions|--limit|-1", "--limit takes 0 or a positive number")
+            ("sessions|--width|-1", "--width takes 0 or a positive number")
+            ("sessions|--refresh", "--refresh")
+        ] {
+            let told = ask(args)?
+            assert told.code == 2 && told.out == ""
+            assert told.err.starts_with("cct: $why") || told.err.contains(why)
+        }
+        for (args, why) in [
+            ("sessions|--since|last week", "--since last week is not a date. Write 2026-12-07 or 2026-12-07T14:30.")
+            ("report|usage|--all|--to|2026-13-01", "--to 2026-13-01 is not a date")
+            ("grep|(", "the regex ( does not work: ")
+            ("tools|--match|(", "the regex ( does not work: ")
+        ] {
+            let told = ask(args)?
+            assert told.code == 1 && told.out == "" && told.err.contains(why)
+        }
+        std.sys.Stdio.Capture.clear_stderr()
+        assert run(["--input-dir", "/nowhere", "sessions"]) == 1 && std.sys.Stdio.Capture.stderr_text()?.contains("cannot list /nowhere: ")
+    }
+}
+
+test "help is asked for with 0 and shown with 2 when no command is given" {
+    provide { Quiet } {
+        assert run(["--help"]) == 0 && run(["tools", "-h"]) == 0 && run([]) == 2
+        for command in COMMANDS.split(", ") { assert std.sys.Stdio.Capture.stdout_text()?.contains("  $command") }
+    }
+}
+
+test "an answer without rows is empty and says so" {
+    provide { Quiet } {
+        stage()?
+        let told = ask("prompts|--session|cccc")?
+        assert told.code == 0 && told.out == "" && told.err == "cct: no rows\n"
+    }
+}

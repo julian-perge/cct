@@ -1,0 +1,5 @@
+namespace program
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } { cct.run(std.os.args()) }
+}

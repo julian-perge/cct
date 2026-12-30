@@ -1,0 +1,39 @@
+namespace cct
+
+const FIRST_FILES: u64 = 16
+
+struct Row { at: i64, line: u64 = 0, position: u64 = 0, path: str, cells: Vec<std.json.Value> }
+
+struct Newest { most: u64, rows: Vec<Row> = [] }
+
+fn Newest.settle(mut newest: Newest) {
+    newest.rows.sort_by { a, b => b.at.cmp(a.at).then(b.line.cmp(a.line)).then(b.position.cmp(a.position)).then(a.path.cmp(b.path)) }
+    if newest.most > 0 { newest.rows.truncate(newest.most) }
+}
+
+fn Newest.add(mut newest: Newest, move row: Row) {
+    newest.rows.push(row)
+    if newest.most > 0 && newest.rows.len() >= 2 * newest.most + 100 { newest.settle() }
+}
+
+fn Newest.is_full(newest: Newest, next: Transcript) -> bool {
+    newest.most > 0 && newest.rows.len() == newest.most && next.is_older(std.time.Timestamp { ns: newest.rows[newest.most - 1].at })
+}
+
+priv fn newest_rows(files: Vec<Transcript>, most: u64, mut faults: Vec<str>, read: Transcript -> Part<Newest> from {}) -> Vec<Row> needs { std.tasks.Tasks } {
+    let newest = Newest { most }
+    let from: u64 = 0
+    let count = FIRST_FILES
+    while from < files.len() && !newest.is_full(files[from]) {
+        let to = std.num.min(from + count, files.len())
+        for part in move joined(std.tasks.par_map_dynamic(files.view_of()[from..to], 1, read), mut faults) { newest.rows.append_move(part.rows) }
+        newest.settle()
+        from = to
+        count *= 4
+    }
+    newest.rows
+}
+
+priv fn newest_table(columns: Vec<str>, move rows: Vec<Row>) -> Table {
+    Table { columns: columns.clone(), rows: [row.cells for row in move rows] }
+}

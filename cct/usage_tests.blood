@@ -1,0 +1,145 @@
+namespace cct
+
+priv fn costs(model: str, input: u64, cache_5m: u64, cache_1h: u64, cache_read: u64, output: u64) -> str {
+    dollars(Answer { line: 1, session: "", cwd: "", at: .None, model: model.clone(), is_fast: false, is_finished: true, input, output, cache_5m, cache_1h, cache_read }.cost())
+}
+
+test "each kind of token has its price" {
+    let million: u64 = 1_000_000
+    for (model, input, cache_5m, cache_1h, cache_read, output) in [
+        ("claude-fable-5-2", "8.00", "10.00", "16.00", "0.20", "40.00")
+        ("claude-fable-5-1", "10.00", "12.50", "20.00", "0.25", "50.00")
+        ("claude-mythos-5", "10.00", "12.50", "20.00", "1.00", "50.00")
+        ("claude-opus-5-6", "4.00", "5.00", "8.00", "0.20", "20.00")
+        ("claude-opus-5", "5.00", "6.25", "10.00", "0.50", "25.00")
+        ("claude-opus-4-20250514", "15.00", "18.75", "30.00", "1.50", "75.00")
+        ("claude-opus-9", "4.00", "5.00", "8.00", "0.20", "20.00")
+        ("claude-sonnet-5-6", "2.00", "2.50", "4.00", "0.10", "10.00")
+        ("claude-sonnet-4-5-20250929", "3.00", "3.75", "6.00", "0.30", "15.00")
+        ("claude-haiku-4-5-20251001", "1.00", "1.25", "2.00", "0.10", "5.00")
+        ("claude-haiku-5-5", "0.50", "0.63", "1.00", "0.05", "0.50")
+        ("gpt-4", "0.00", "0.00", "0.00", "0.00", "0.00")
+    ] {
+        assert costs(model, million, 0, 0, 0, 0) == input
+        assert costs(model, 0, million, 0, 0, 0) == cache_5m
+        assert costs(model, 0, 0, million, 0, 0) == cache_1h
+        assert costs(model, 0, 0, 0, million, 0) == cache_read
+        assert costs(model, 0, 0, 0, 0, million) == output
+    }
+}
+
+test "a long prompt of Haiku 5.5 costs more, from its first token on" {
+    assert costs("claude-haiku-5-5", 40_000, 0, 0, 60_000, 1_000_000) == "0.50"
+    assert costs("claude-haiku-5-5", 40_001, 0, 0, 60_000, 1_000_000) == "2.52"
+}
+
+test "the report counts each answer once, with its subagents" {
+    provide { Quiet } {
+        stage()?
+        assert ask("report|usage|--all")?.out == """
+            model             calls  input_tokens  cache_write_5m  cache_write_1h  cache_read  output_tokens  cost_usd
+            claude-fable-5-2  8      1,470         2,150           0               36,400      330            0.05
+            total             8      1,470         2,150           0               36,400      330            0.05
+
+            91.0 % of the input tokens came from the cache.
+            The answers are from 2026-11-01 10:00 to 2026-11-02 09:00 UTC.
+
+            """
+        for (args, calls) in [
+            ("--project|/home/dev", "8")
+            ("--project|/home/dev|--no-subdirs", "")
+            ("--project|/home/dev/alpha", "6")
+            ("--project|/home/dev/al", "")
+            ("--all|--from|2026-11-02", "2")
+            ("--all|--to|2026-11-01", "6")
+            ("--all|--to|2026-11-01T10:00:10", "1")
+            ("--all|--from|2026-11-01T10:06|--to|2026-11-01", "1")
+        ] {
+            let told = ask("report|usage|$args|--json")?.out
+            if calls == "" { assert told == "" } else { assert at_path(std.json.Value.parse(told)?, ["total", "calls"]) == calls }
+        }
+    }
+}
+
+test "the report as JSON has every model, the highest cost first" {
+    provide { Quiet } {
+        let split = usage_json(10, 900, 90, 5).replace("\"cache_read", r#""cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":700},"cache_read"#)
+        let fable = beta("09:00:00", assistant("m1", r#""end_turn""#, split, ""))
+        let opus = beta("09:00:01", assistant("m2", r#""end_turn""#, usage_json(1_000_000, 0, 0, 0), "").replace("fable-5-2", "opus-5-6"))
+        let error = beta("09:00:02", assistant("m3", "null", usage_json(0, 0, 0, 0), "").replace("claude-fable-5-2", "<synthetic>"))
+        let other = beta("09:00:03", assistant("m4", "null", usage_json(1, 0, 0, 0), "").replace("claude-fable-5-2", "mystery"))
+        write_log(BETA_FILE, [fable, opus, error, other], "2026-11-02T09:00:20Z")?
+        let told = ask("report|usage|--all|--json")?
+        assert told.err == "cct: no price for the model mystery, so its cost is left out\n"
+        let report = std.json.Value.parse(told.out)?
+        for (path, value) in [
+            ("by_model.0.model", "\"claude-opus-5-6\"")
+            ("by_model.1.model", "\"claude-fable-5-2\"")
+            ("by_model.1.cache_write_5m", "200")
+            ("by_model.1.cache_write_1h", "700")
+            ("by_model.2.model", "\"mystery\"")
+            ("by_model.3", "no 3")
+        ] { assert at_path(report, path.split(".")) == value }
+        assert told.out.contains("\"cost_usd\": 4") && told.out.contains("\"first_answer\": \"2026-11-02 09:00\"")
+    }
+}
+
+test "of the lines of one answer, the finished one with the most output counts" {
+    provide { Quiet } {
+        let lines: Vec<str> = [
+            beta("09:00:00", assistant("m1", "null", usage_json(1, 0, 0, 900), ""))
+            beta("09:00:01", assistant("m1", r#""end_turn""#, usage_json(2, 0, 0, 50), ""))
+            beta("09:00:02", assistant("m1", r#""end_turn""#, usage_json(3, 0, 0, 70), ""))
+            beta("09:00:03", assistant("m1", r#""end_turn""#, usage_json(4, 0, 0, 70), ""))
+        ]
+        write_log(BETA_FILE, lines, "2026-11-02T09:00:20Z")?
+        assert column("context", "peak_ctx")? == "3" && column("context", "out_tok")? == "70"
+    }
+}
+
+test "an answer in a copied session is billed once, in the oldest file" {
+    provide { Quiet } {
+        write_log(BETA_FILE, beta_lines(), "2026-11-02T09:00:20Z")?
+        write_log("$PROJECTS/-copy/bbbbbbbb.jsonl", beta_lines(), "2026-11-04T09:00:20Z")?
+        assert at_path(std.json.Value.parse(ask("report|usage|--all|--json")?.out)?, ["total", "calls"]) == "2"
+        assert column("sql|SELECT count(*) AS n, max(path) AS path FROM answers JOIN sessions USING (file)", "n")? == "2"
+        assert column("sql|SELECT max(path) AS path FROM answers JOIN sessions USING (file)", "path")? == BETA_FILE
+    }
+}
+
+test "answers without an id are different answers" {
+    provide { Quiet } {
+        let unnamed = beta("09:00:00", assistant("m1", "null", usage_json(1, 0, 0, 1), "")).replace("\"id\":\"m1\",", "")
+        write_log(BETA_FILE, [unnamed.clone(), unnamed.clone()], "2026-11-02T09:00:20Z")?
+        write_log(ALPHA_FILE, [unnamed.clone()], "2026-11-02T09:00:20Z")?
+        assert at_path(std.json.Value.parse(ask("report|usage|--all|--json")?.out)?, ["total", "calls"]) == "3"
+        assert column("sql|SELECT count(*) AS n FROM answers", "n")? == "3"
+    }
+}
+
+test "an answer in fast mode costs twice as much" {
+    provide { Quiet } {
+        let fast = usage_json(1_000_000, 0, 0, 0).replace("\"input_tokens\"", "\"speed\":\"fast\",\"input_tokens\"")
+        write_log(BETA_FILE, [beta("09:00:00", assistant("m1", "null", fast, ""))], "2026-11-02T09:00:20Z")?
+        assert ask("report|usage|--all|--json")?.out.contains("\"cost_usd\": 16")
+    }
+}
+
+test "every folder is below a root folder" {
+    provide { Quiet } {
+        stage()?
+        write_log("$PROJECTS/C--x/w.jsonl", [line("w", r"C:\x", "2026-11-05T10:00:00.000Z", assistant("w1", "null", usage_json(1, 0, 0, 0), ""))], "2026-11-05T10:00:00Z")?
+        for (root, calls) in [("/", "8"), (r"C:\", "1"), (r"D:\", "")] {
+            let told = ask("report|usage|--json|--project|$root")?.out
+            if calls == "" { assert told == "" } else { assert at_path(std.json.Value.parse(told)?, ["total", "calls"]) == calls }
+        }
+    }
+}
+
+test "a window of a month and more has a monthly cost" {
+    provide { Quiet } {
+        let old = beta("09:00:00", assistant("m0", r#""end_turn""#, usage_json(1_000_000, 0, 0, 0), "")).replace("2026-11-02", "2026-08-02")
+        write_log(BETA_FILE, [old, beta("09:00:00", assistant("m1", r#""end_turn""#, usage_json(1_000_000, 0, 0, 0), ""))], "2026-11-02T09:00:20Z")?
+        assert ask("report|usage|--all")?.out.ends_with("\n5.29 dollars a month over 3.0 months.\n")
+    }
+}

@@ -1,0 +1,30 @@
+namespace cct
+
+const MOMENT: Option<regex.Matcher> = (try regex.Matcher.compile(r"^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$", regex.CompileOptions {})).ok()
+
+priv fn moment(text: str) -> Option<std.time.Timestamp> {
+    let .Some(pattern) = MOMENT else { return .None }
+    let .Some(parts) = pattern.captures(text) else { return .None }
+    let time = parts.text(text, 2) ?? "00:00"
+    (try std.time.parse_rfc3339("${parts.text(text, 1) ?? ""}T$time${parts.text(text, 3) ?? ":00"}${parts.text(text, 4) ?? "Z"}")).ok()
+}
+
+priv fn minute(at: std.time.Timestamp) -> str { std.time.format_civil(std.time.utc(at), "%F %H:%M") }
+
+priv fn later(a: Option<std.time.Timestamp>, b: Option<std.time.Timestamp>) -> Option<std.time.Timestamp> {
+    let .Some(x) = a else { return b }
+    let .Some(y) = b else { return a }
+    if x.ns >= y.ns { a } else { b }
+}
+
+priv fn earlier(a: Option<std.time.Timestamp>, b: Option<std.time.Timestamp>) -> Option<std.time.Timestamp> {
+    let .Some(x) = a else { return b }
+    let .Some(y) = b else { return a }
+    if x.ns <= y.ns { a } else { b }
+}
+
+priv fn minute_or_null(at: Option<std.time.Timestamp>) -> std.json.Value {
+    if at is .Some(moment) { .Str(minute(moment)) } else { .Null }
+}
+
+priv fn nanoseconds(at: Option<std.time.Timestamp>) -> i64 { if at is .Some(moment) { moment.ns } else { std.i64.MIN } }

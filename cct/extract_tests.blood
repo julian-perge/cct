@@ -1,0 +1,125 @@
+namespace cct
+
+priv fn extracted(args: str, path: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed, std.json.Bad } {
+    at_path(std.json.Value.parse(ask("extract|sessions|$args")?.out)?, path.split("."))
+}
+
+test "each turn tells its prompt, tools, errors and tokens" {
+    provide { Quiet } {
+        stage()?
+        for (path, value) in [
+            ("conversation_count", "2")
+            ("session_count", "2")
+            ("project", "null")
+            ("generated_at", "\"1970-01-01T00:00:00Z\"")
+            ("conversations.0.slug", "null")
+            ("conversations.0.sessions.0.session_id", "\"$ALPHA\"")
+            ("conversations.0.sessions.0.file", "\"$ALPHA_FILE\"")
+            ("conversations.0.sessions.0.version", "\"2.1.337\"")
+            ("conversations.0.sessions.0.git_branch", "\"main\"")
+            ("conversations.0.sessions.0.start", "\"2026-11-01T10:00:00.000Z\"")
+            ("conversations.0.sessions.0.end", "\"2026-11-01T10:06:10.000Z\"")
+            ("conversations.0.sessions.0.is_continuation", "false")
+            ("conversations.0.sessions.0.turns.0.index", "0")
+            ("conversations.0.sessions.0.turns.0.uuid", "\"u-2026-11-01T10:00:00.000Z\"")
+            ("conversations.0.sessions.0.turns.0.tools", r#"{"Read":1,"Bash":2}"#)
+            ("conversations.0.sessions.0.turns.0.errors", r#"["no such folder"]"#)
+            ("conversations.0.sessions.0.turns.0.api_calls", "3")
+            ("conversations.0.sessions.0.turns.0.model", "\"claude-fable-5-2\"")
+            ("conversations.0.sessions.0.turns.0.duration_seconds", "300")
+            ("conversations.0.sessions.0.turns.0.tokens", r#"{"input":450,"cache_read":10000,"cache_write":1200,"output":150}"#)
+            ("conversations.0.sessions.0.turns.1.user_text", "\"A hook wrote this line, not the user.\"")
+            ("conversations.0.sessions.0.turns.1.api_calls", "1")
+            ("conversations.0.sessions.0.turns.2", "no 2")
+            ("conversations.1.sessions.0.session_id", "\"$BETA\"")
+        ] { assert extracted("--all", path)? == value }
+        assert extracted("--project|/home/dev/beta", "project")? == "\"/home/dev/beta\"" && extracted("--project|/home/dev/beta", "session_count")? == "1"
+        assert extracted("--all|--session|aaaa", "session_count")? == "1" && extracted("--all|--from|2026-11-03", "session_count")? == "0"
+        assert extracted("--all|--to|2026-11-01", "session_count")? == "1"
+    }
+}
+
+test "a turn starts at a typed text, and an interruption belongs to its turn" {
+    provide { Quiet } {
+        let lines: Vec<str> = [
+            beta("09:00:00", user(r#""<local-command-stdout>x</local-command-stdout>""#))
+            beta("09:00:01", user(r#""This session is continued from a previous conversation""#))
+            beta("09:00:02", user(r#""<command-name>/pstack:how</command-name>""#))
+            beta("09:00:03", user(r#""<command-name>/clear</command-name>""#))
+            beta("09:00:04", assistant("m1", "null", usage_json(1, 0, 0, 1), tool("t1", "Skill", r#"{"skill":"tdd"}"#)))
+            beta("09:00:05", r#""type":"attachment","attachment":{"type":"invoked_skills","skills":[{"name":"docs","path":"p","content":"c"}]}"#)
+            beta("09:00:06", user(r#"[{"type":"text","text":"[Request interrupted by user]"}]"#))
+            beta("09:00:07", user(r#""next""#))
+        ]
+        write_log(BETA_FILE, lines, "2026-11-02T09:00:20Z")?
+        let turns = "conversations.0.sessions.0.turns"
+        assert extracted("--all", "$turns.0.skills")? == r#"[{"name":"pstack:how","source":"cli"},{"name":"tdd","source":"model"},{"name":"docs","source":"attachment"}]"#
+        assert extracted("--all", "$turns.0.tools")? == "{}"
+        assert extracted("--all", "$turns.0.interrupted")? == "true" && extracted("--all", "$turns.1.interrupted")? == "false"
+        assert extracted("--all", "$turns.1.duration_seconds")? == "0" && extracted("--all", "$turns.2")? == "no 2"
+        assert extracted("--all", "conversations.0.sessions.0.is_continuation")? == "false"
+        lines[0] = beta("09:00:00", result("t0", r#""a result has no text of the user""#))
+        write_log(BETA_FILE, lines, "2026-11-02T09:00:20Z")?
+        assert extracted("--all", "conversations.0.sessions.0.is_continuation")? == "true"
+    }
+}
+
+priv fn launch(id: str, description: str) -> str { tool(id, "Agent", r#"{"description":"DESCRIPTION","prompt":"p"}"#.replace("DESCRIPTION", description)) }
+
+test "a subagent is told by its own file" {
+    provide { Quiet } {
+        stage()?
+        let lines: Vec<str> = [
+            alpha("10:00:00", user(r#""start""#))
+            alpha("10:00:01", assistant("m1", "null", usage_json(1, 0, 0, 1), launch("t1", "find uses")))
+            alpha("10:00:02", assistant("m1", "null", usage_json(1, 0, 0, 1), launch("t2", "later")))
+            alpha("10:00:03", assistant("m1", "null", usage_json(1, 0, 0, 1), launch("t3", "lost")))
+            alpha("10:00:04", result("t1", r#"[{"type":"text","text":"done\nagentId: a1b2c3 (use it)"}]"#))
+            alpha("10:00:05", user(r#""go on""#))
+            alpha("10:00:06", user(r#""<task-notification><task-id>a1b2c3</task-id></task-notification>""#))
+        ]
+        write_log(ALPHA_FILE, lines, "2026-11-01T10:06:10Z")?
+        let agents = "conversations.0.sessions.0.turns.0.subagents"
+        for (path, value) in [
+            ("0.agent_id", "\"a1b2c3\"")
+            ("0.description", "\"find uses\"")
+            ("0.file", "\"$AGENT_FILE\"")
+            ("0.completed_in_turn", "1")
+            ("0.duration_seconds", "10")
+            ("0.api_calls", "2")
+            ("0.tools", r#"{"Grep":1}"#)
+            ("0.tokens.output", "45")
+            ("1.agent_id", "null")
+            ("1.file", "null")
+        ] { assert extracted("--all|--session|aaaa", "$agents.$path")? == value }
+        lines.insert(4, alpha("10:00:04", user(r#""<task-notification>agentId: d4e5 runs</task-notification>""#)))?
+        write_log(ALPHA_FILE, lines, "2026-11-01T10:06:10Z")?
+        assert extracted("--all|--session|aaaa", "$agents.1.agent_id")? == "\"d4e5\"" && extracted("--all|--session|aaaa", "$agents.1.file")? == "null"
+        let far = lines.slice(0, 4)
+        for i in 10..41 { far.push(alpha("10:01:$i", assistant("m2", "null", usage_json(1, 0, 0, 1), ""))) }
+        far.push(lines[4].clone())
+        write_log(ALPHA_FILE, far, "2026-11-01T10:06:10Z")?
+        assert extracted("--all|--session|aaaa", "$agents.1.agent_id")? == "null"
+    }
+}
+
+priv fn slugged(session: str, day: str) -> str { line(session, "/x", "2026-11-0${day}T10:00:00.000Z", "\"slug\":\"red-fox\",${user(r#""hi""#)}") }
+
+test "a duration is rounded, and a long error is cut" {
+    provide { Quiet } {
+        let failed = r#""type":"user","message":{"role":"user","content":[{"tool_use_id":"t","type":"tool_result","content":"TEXT","is_error":true}]}"#.replace("TEXT", "é".repeat(400))
+        write_log(BETA_FILE, [beta("09:00:00", user(r#""go""#)), beta("09:00:01", failed).replace("01.000Z", "01.600Z")], "2026-11-02T09:00:20Z")?
+        let turn = "conversations.0.sessions.0.turns.0"
+        assert extracted("--all", "$turn.duration_seconds")? == "2" && extracted("--all", "$turn.errors.0")? == "\"${"é".repeat(300)}\""
+    }
+}
+
+test "sessions with one slug are one conversation" {
+    provide { Quiet } {
+        write_log("$PROJECTS/-x/one.jsonl", [slugged("one", "5")], "2026-11-05T10:00:00Z")?
+        write_log("$PROJECTS/-x/two.jsonl", [slugged("two", "3")], "2026-11-03T10:00:00Z")?
+        write_log("$PROJECTS/-x/three.jsonl", [line("three", "/x", "2026-11-04T10:00:00.000Z", user(r#""hi""#))], "2026-11-04T10:00:00Z")?
+        assert extracted("--all", "conversation_count")? == "2" && extracted("--all", "session_count")? == "3"
+        assert extracted("--all", "conversations.0.slug")? == "\"red-fox\"" && extracted("--all", "conversations.0.sessions.1.session_id")? == "\"one\""
+    }
+}

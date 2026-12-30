@@ -1,0 +1,52 @@
+namespace cct
+
+struct Session {
+    id: str = ""
+    start: Option<std.time.Timestamp> = .None
+    end: Option<std.time.Timestamp> = .None
+    entries: u64 = 0
+    cwd: str = ""
+    custom_title: str = ""
+    ai_title: str = ""
+    is_taken: bool = false
+}
+
+fn Session.see(mut session: Session, entry: Entry, filter: Filter) {
+    session.entries += 1
+    if session.id == "" { session.id = std.text.from_utf8_lossy(entry.session) }
+    session.start = earlier(session.start, entry.at)
+    session.end = later(session.end, entry.at)
+    if entry.text("customTitle") is .Some(title) { session.custom_title = title }
+    if entry.text("aiTitle") is .Some(title) { session.ai_title = title }
+    if !filter.takes(entry) { return }
+    session.is_taken = true
+    let cwd = (entry.text("cwd")) ?? ""
+    if cwd > session.cwd { session.cwd = cwd }
+}
+
+fn Session.title(session: Session) -> str { if session.custom_title == "" { session.ai_title.clone() } else { session.custom_title.clone() } }
+
+fn Session.row(session: Session, file: Transcript, has_subagents: bool) -> Row {
+    let cells: Vec<std.json.Value> = [.Str(session.id.clone()), minute_or_null(session.start), minute_or_null(session.end), std.json.Value.from_u64(session.entries)]
+    if has_subagents { cells.push(.Bool(file.is_subagent)) }
+    cells.push(if session.cwd == "" { std.json.Value.Null } else { .Str(session.cwd.clone()) })
+    cells.push(.Str(session.title()))
+    cells.push(.Str(file.path.clone()))
+    Row { at: nanoseconds(session.end), path: file.path.clone(), cells }
+}
+
+priv fn session_in(file: Transcript, filter: Filter, most: u64, has_subagents: bool) -> Part<Newest> needs { std.sys.Fs } {
+    let session = Session {}
+    let faults: Vec<str> = []
+    file.each(Wanted {}, mut faults) { entry => session.see(entry, filter) }
+    let found = Newest { most }
+    if session.is_taken && session.end is .Some(_) { found.add(session.row(file, has_subagents)) }
+    Part { found, faults }
+}
+
+priv fn sessions(files: Vec<Transcript>, filter: Filter, most: u64, has_subagents: bool, mut faults: Vec<str>) -> Table needs { std.sys.Fs, std.tasks.Tasks } {
+    let columns: Vec<str> = ["session_id", "started_utc", "ended_utc", "entries"]
+    if has_subagents { columns.push("subagent") }
+    columns.append_move(["cwd", "title", "file_path"])
+    newest_table(columns, newest_rows(files, most, mut faults) { file => session_in(file, filter, most, has_subagents) })
+}

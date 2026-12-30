@@ -1,0 +1,21 @@
+namespace cct
+
+test "every query of the skill gives rows" {
+    let skill = provide { std.sys.SystemFs } { std.sys.Fs.read_text("skills/cct/SKILL.md")? }
+    let queries: Vec<str> = [part.split("```")[0].trim() for part in skill.split("```sql\n").slice(1, skill.split("```sql\n").len())]
+    assert queries.len() >= 10
+    provide { Quiet } {
+        stage()?
+        let large = beta("09:01:00", assistant("m9", r#""end_turn""#, usage_json(1, 60000, 0, 1), ""))
+        let lines = beta_lines()
+        lines.push(large)
+        write_log(BETA_FILE, lines, "2026-11-02T09:01:00Z")?
+        for query in queries {
+            std.sys.Stdio.Capture.clear_stderr()
+            std.sys.Stdio.Capture.clear_stdout()
+            let code = run(["--input-dir", PROJECTS, "sql", query.clone()])
+            assert std.sys.Stdio.Capture.stderr_text()? == "" && code == 0
+            assert std.sys.Stdio.Capture.stdout_text()?.lines().len() > 1
+        }
+    }
+}

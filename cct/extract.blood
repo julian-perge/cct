@@ -1,0 +1,123 @@
+namespace cct
+
+@derive(std.Json)
+struct Agent {
+    agent_id: Option<str>
+    description: str
+    completed_in_turn: Option<u64>
+    file: Option<str>
+    @std.Json(flatten)
+    report: Report
+}
+
+@derive(std.Json)
+struct TurnReport {
+    index: u64
+    uuid: str
+    timestamp: str
+    user_text: str
+    interrupted: bool
+    @std.Json(flatten)
+    report: Report
+    subagents: Vec<Agent>
+}
+
+@derive(std.Json)
+struct SessionReport { session_id: str, file: str, is_continuation: bool, version: str, git_branch: str, start: str, end: str, turns: Vec<TurnReport> }
+
+@derive(std.Json)
+struct Conversation { slug: Option<str>, sessions: Vec<SessionReport> }
+
+@derive(std.Json)
+struct Extract { project: Option<str>, generated_at: str, conversation_count: u64, session_count: u64, conversations: Vec<Conversation> }
+
+struct Extracted { slug: str, session: SessionReport }
+
+priv fn agent_file(file: Transcript, agent: str) -> str {
+    let flavor = std.path.host_flavor()
+    let folder = file.path[..file.path.len() - ".jsonl".len()].clone()
+    std.path.join_in(flavor, std.path.join_in(flavor, folder, "subagents"), "agent-$agent.jsonl")
+}
+
+priv fn agent_work(path: str, mut faults: Vec<str>) -> Work needs { std.sys.Fs } {
+    let work = Work {}
+    let answers = Answers {}
+    let file = Transcript { path: path.clone(), is_subagent: true, modified: std.time.Timestamp { ns: 0 } }
+    file.each(Wanted {}, mut faults) { entry =>
+        if entry.at is .None { return }
+        work.see(entry)
+        answers.see(entry)
+    }
+    answers.by_id.for_each { _, answer => work.add_answer(answer) }
+    work
+}
+
+priv fn agent_report(reading: Reading, launch: Launch, file: Transcript, mut faults: Vec<str>) -> Agent needs { std.sys.Fs } {
+    let .Some(agent) = reading.agent(launch) else {
+        return Agent { agent_id: .None, description: launch.description.clone(), completed_in_turn: .None, file: .None, report: Work {}.report() }
+    }
+    let path = agent_file(file, agent)
+    let is_there = std.sys.Fs.exists(path) ?? false
+    Agent {
+        completed_in_turn: reading.done_in.lookup(agent)
+        agent_id: .Some(agent)
+        description: launch.description.clone()
+        report: (if is_there { agent_work(path, mut faults) } else { Work {} }).report()
+        file: if is_there { .Some(path) } else { .None }
+    }
+}
+
+priv fn has_match(file: Transcript, filter: Filter) -> bool needs { std.sys.Fs } {
+    let is_found = false
+    let faults: Vec<str> = []
+    file.each(filter.wanted([]), mut faults) { entry => if entry.at is .Some(_) && filter.takes(entry) { is_found = true } }
+    is_found
+}
+
+priv fn extracted_in(file: Transcript, filter: Filter) -> Part<Option<Extracted>> needs { std.sys.Fs } {
+    let faults: Vec<str> = []
+    if !has_match(file, filter) { return Part { found: .None, faults } }
+    let reading = Reading {}
+    file.each(Wanted {}, mut faults) { entry => reading.see(entry) }
+    reading.settle()
+    if reading.turns.is_empty() { return Part { found: .None, faults } }
+    let turns: Vec<TurnReport> = []
+    for index in 0..reading.turns.len() {
+        let turn = reading.turns[index].clone()
+        let subagents = [agent_report(reading, launch, file, mut faults) for launch in turn.launches]
+        turns.push(TurnReport { index, uuid: turn.uuid.clone(), timestamp: turn.written.clone(), user_text: turn.prompt.clone(), interrupted: turn.is_interrupted, report: turn.work.report(), subagents })
+    }
+    let session = SessionReport {
+        session_id: reading.id.clone(), file: file.path.clone(), is_continuation: reading.is_continuation,
+        version: reading.version.clone(), git_branch: reading.branch.clone(), start: reading.start.clone(), end: reading.end.clone(), turns,
+    }
+    Part { found: .Some(Extracted { slug: reading.slug.clone(), session }), faults }
+}
+
+priv fn conversations(move all: Vec<Extracted>) -> Vec<Conversation> {
+    all.sort_by { a, b => a.session.start.cmp(b.session.start).then(a.session.file.cmp(b.session.file)) }
+    let grouped: Vec<Conversation> = []
+    for told in move all {
+        let slug: Option<str> = if told.slug == "" { .None } else { .Some(told.slug.clone()) }
+        let known = if slug is .None { grouped.len() } else { grouped.find_index({ other => other.slug == slug }) ?? grouped.len() }
+        if known == grouped.len() { grouped.push(Conversation { slug, sessions: [] }) }
+        grouped[known].sessions.push(told.session)
+    }
+    grouped
+}
+
+priv fn extract(files: Vec<Transcript>, filter: Filter, project: str, mut faults: Vec<str>) -> str needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let all: Vec<Extracted> = []
+    for told in move joined(std.tasks.par_map_dynamic(files, 1) { file => extracted_in(file, filter) }, mut faults) {
+        match move told { .Some(session) => all.push(session), .None => {} }
+    }
+    let session_count = all.len()
+    let conversations = conversations(move all)
+    std.json.encode(Extract {
+        project: if project == "" { .None } else { .Some(project.clone()) }
+        generated_at: std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%FT%TZ")
+        conversation_count: conversations.len()
+        session_count
+        conversations
+    })
+}

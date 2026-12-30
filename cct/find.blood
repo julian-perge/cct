@@ -1,0 +1,42 @@
+namespace cct
+
+struct Place { folder: str, session: str, last: std.time.Timestamp }
+
+struct Project { folder: str, sessions: Set<str> = Set.new(), last: std.time.Timestamp }
+
+priv fn project_folder(input_dir: str, path: str) -> str {
+    let inside = std.path.relative_in(std.path.host_flavor(), input_dir, path)
+    let end = std.bytes.find_byte2(inside, 0, inside.len(), '/', '\\')
+    if end == inside.len() { input_dir.clone() } else { std.path.join_in(std.path.host_flavor(), input_dir, inside[..end].clone()) }
+}
+
+priv fn place_in(file: Transcript, filter: Filter, input_dir: str) -> Part<Option<Place>> needs { std.sys.Fs } {
+    let session = ""
+    let last: Option<std.time.Timestamp> = .None
+    let faults: Vec<str> = []
+    file.each(filter.wanted([]), mut faults) { entry =>
+        if !filter.takes(entry) { return }
+        if session == "" { session = std.text.from_utf8_lossy(entry.session) }
+        last = later(last, entry.at)
+    }
+    let .Some(moment) = last else { return Part { found: .None, faults } }
+    Part { found: .Some(Place { folder: project_folder(input_dir, file.path), session, last: moment }), faults }
+}
+
+priv fn find(files: Vec<Transcript>, filter: Filter, input_dir: str, most: u64, mut faults: Vec<str>) -> Table needs { std.sys.Fs, std.tasks.Tasks } {
+    let projects: Map<str, Project> = Map.new()
+    for place in move joined(std.tasks.par_map_dynamic(files, 1) { file => place_in(file, filter, input_dir) }, mut faults) {
+        let .Some(seen) = place else { continue }
+        let project = projects.get_cloned(seen.folder) ?? Project { folder: seen.folder.clone(), last: seen.last }
+        let _ = project.sessions.insert(seen.session.clone())
+        if seen.last.ns > project.last.ns { project.last = seen.last }
+        projects.insert(seen.folder.clone(), project)
+    }
+    let found = projects.values()
+    found.sort_by { a, b => b.last.ns.cmp(a.last.ns).then(a.folder.cmp(b.folder)) }
+    if most > 0 { found.truncate(most) }
+    Table {
+        columns: ["project_folder", "sessions", "last_utc"],
+        rows: [[.Str(project.folder.clone()), std.json.Value.from_u64(project.sessions.len()), .Str(minute(project.last))] for project in found],
+    }
+}

@@ -1,0 +1,62 @@
+namespace cct
+
+struct ToolFilter { name: str = "", input: Option<regex.Matcher> = .None }
+
+fn ToolFilter.takes(wanted: ToolFilter, name: str, input: str) -> bool {
+    if wanted.name != "" && name != wanted.name { return false }
+    if wanted.input is .Some(pattern) { regex.is_match(pattern, input) } else { true }
+}
+
+priv fn each_tool(file: Transcript, filter: Filter, tools: ToolFilter, mut faults: Vec<str>, see: (Entry, u64, str, str) -> ()) needs { std.sys.Fs } {
+    let wanted = filter.wanted(["assistant"])
+    wanted.all.push("\"tool_use\"")
+    if tools.name != "" { wanted.all.push("\"${escaped(tools.name)}\"") }
+    file.each(wanted, mut faults) { entry =>
+        if !is_same(entry.kind, "assistant") || !filter.takes(entry) { return }
+        each_block(entry.content(), "tool_use") { position, block =>
+            let name = text_of(block, "name") ?? ""
+            let input = if field_of(block, "input") is .Some(value) { std.text.from_utf8_lossy(raw_json(value)) } else { "" }
+            if tools.takes(name, input) { see(entry, position, name, input) }
+        }
+    }
+}
+
+priv fn tools_in(file: Transcript, filter: Filter, tools: ToolFilter, most: u64) -> Part<Newest> needs { std.sys.Fs } {
+    let found = Newest { most }
+    let faults: Vec<str> = []
+    each_tool(file, filter, tools, mut faults) { entry, position, name, input =>
+        let .Some(at) = entry.at else { return }
+        found.add(Row {
+            at: at.ns, line: entry.line, position, path: file.path.clone(),
+            cells: [.Str(minute(at)), .Str(std.text.from_utf8_lossy(entry.session)), std.json.Value.from_u64(entry.line), .Str(name.clone()), .Str(input.clone()), .Str(file.path.clone())],
+        })
+    }
+    Part { found, faults }
+}
+
+priv fn tools(files: Vec<Transcript>, filter: Filter, tools: ToolFilter, most: u64, mut faults: Vec<str>) -> Table needs { std.sys.Fs, std.tasks.Tasks } {
+    let rows = newest_rows(files, most, mut faults) { file => tools_in(file, filter, tools, most) }
+    newest_table(["ts_utc", "session_id", "line", "name", "input", "file_path"], move rows)
+}
+
+priv fn calls_in(file: Transcript, filter: Filter, tools: ToolFilter) -> Part<Map<str, u64>> needs { std.sys.Fs } {
+    let found: Map<str, u64> = Map.new()
+    let faults: Vec<str> = []
+    each_tool(file, filter, tools, mut faults) { _, _, name, _ => add(mut found, name, 1) }
+    Part { found, faults }
+}
+
+priv fn add(mut counts: Map<str, u64>, name: str, count: u64) {
+    counts.insert(name.clone(), (counts.lookup(name) ?? 0) + count)
+}
+
+priv fn tool_counts(files: Vec<Transcript>, filter: Filter, tools: ToolFilter, most: u64, mut faults: Vec<str>) -> Table needs { std.sys.Fs, std.tasks.Tasks } {
+    let all: Map<str, u64> = Map.new()
+    for calls in joined(std.tasks.par_map_dynamic(files, 1) { file => calls_in(file, filter, tools) }, mut faults) {
+        calls.for_each { name, count => add(mut all, name, count) }
+    }
+    let ranked = all.into_entries()
+    ranked.sort_by { a, b => b.1.cmp(a.1).then(a.0.cmp(b.0)) }
+    if most > 0 { ranked.truncate(most) }
+    Table { columns: ["name", "calls"], rows: [[.Str(entry.0.clone()), std.json.Value.from_u64(entry.1)] for entry in ranked] }
+}
