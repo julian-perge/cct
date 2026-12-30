@@ -32,7 +32,7 @@ fn Session.row(session: Session, file: Transcript, has_subagents: bool) -> Row {
     cells.push(if session.cwd == "" { std.json.Value.Null } else { .Str(session.cwd.clone()) })
     cells.push(.Str(session.title()))
     cells.push(.Str(file.path.clone()))
-    Row { at: nanoseconds(session.end), path: file.path.clone(), cells }
+    Row { at: nanoseconds(session.end), event: Event { id: file.path.clone(), source: Source { standing: .Original, file: file.number, line: 0 } }, path: file.path.clone(), cells }
 }
 
 priv fn session_in(file: Transcript, filter: Filter, most: u64, has_subagents: bool) -> Part<Newest> needs { std.sys.Fs } {

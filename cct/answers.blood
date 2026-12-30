@@ -2,6 +2,7 @@ namespace cct
 
 struct Answer {
     line: u64
+    standing: Standing = .Original
     session: str
     cwd: str
     at: Option<std.time.Timestamp>
@@ -27,6 +28,7 @@ priv fn answer_of(entry: Entry, message: std.json.Cursor) -> Option<Answer> {
     let cache_1h = if field_of(usage, "cache_creation") is .Some(split) { number_of(split, "ephemeral_1h_input_tokens") ?? 0 } else { 0 }
     .Some(Answer {
         line: entry.line
+        standing: entry.standing()
         session: std.text.from_utf8_lossy(entry.session)
         cwd: entry.text("cwd") ?? ""
         at: entry.at

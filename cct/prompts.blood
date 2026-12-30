@@ -59,7 +59,7 @@ priv fn is_typed(sent: Sent, app: str) -> bool {
 }
 
 priv fn prompt_of(entry: Entry) -> Option<Prompt> {
-    if entry.has_parent_session { return .None }
+    if entry.lineage.has_parent_process { return .None }
     let .Some(sent) = sent_in(entry) else { return .None }
     for tag in NOTES { sent.text = without(sent.text, tag) }
     let app = entry.text("entrypoint") ?? ""
@@ -79,7 +79,7 @@ priv fn prompts_in(file: Transcript, filter: Filter, most: u64) -> Part<Newest> 
         let .Some(at) = entry.at else { return }
         let .Some(prompt) = prompt_of(entry) else { return }
         found.add(Row {
-            at: at.ns, line: entry.line, path: file.path.clone(),
+            at: at.ns, event: entry.event(file, .None, 0), path: file.path.clone(),
             cells: [.Str(minute(at)), .Str(std.text.from_utf8_lossy(entry.session)), .Str(prompt.app.clone()), .Str(prompt.source.clone()), std.json.Value.from_u64(entry.line), .Str(prompt.text.clone()), .Str(file.path.clone())],
         })
     }

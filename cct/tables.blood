@@ -22,7 +22,7 @@ const SCHEMA: str = """
         type TEXT,
         subtype TEXT             -- compact_boundary marks a compaction
     );
-    CREATE TABLE prompts (       -- what the user typed
+    CREATE TABLE prompts (       -- one row for each prompt that the user typed, in the session where it happened
         file INTEGER,
         line INTEGER,
         session_id TEXT,
@@ -32,7 +32,7 @@ const SCHEMA: str = """
         source TEXT,             -- typed, queued (also while a turn ran), suggestion_accepted or command
         prompt TEXT              -- a slash command is its name and text, such as /review the login page
     );
-    CREATE TABLE tool_calls (
+    CREATE TABLE tool_calls (    -- one row for each call, in the session where it happened
         file INTEGER,
         line INTEGER,
         session_id TEXT,
@@ -44,7 +44,7 @@ const SCHEMA: str = """
         result_at TEXT,
         is_error INTEGER
     );
-    CREATE TABLE answers (       -- one row for each answer of the API, in its oldest file when a session was copied
+    CREATE TABLE answers (       -- one row for each answer of the API, in the session where it happened
         file INTEGER,
         line INTEGER,
         session_id TEXT,
@@ -65,15 +65,17 @@ const ROWS_AT_ONCE: u64 = 500
 @derive(Copy)
 struct Needs { sessions: bool, entries: bool, prompts: bool, tool_calls: bool, answers: bool, texts: bool }
 
+struct EventRow { event: Event, values: Vec<bsqlite.OwnedVal> }
+
 struct Rows {
     sessions: Vec<bsqlite.OwnedVal> = []
     entries: Vec<bsqlite.OwnedVal> = []
-    prompts: Vec<bsqlite.OwnedVal> = []
-    tool_calls: Vec<bsqlite.OwnedVal> = []
-    answers: Vec<(str, Vec<bsqlite.OwnedVal>)> = []
+    prompts: Vec<EventRow> = []
+    tool_calls: Vec<EventRow> = []
+    answers: Vec<EventRow> = []
 }
 
-struct Call { place: Vec<bsqlite.OwnedVal>, id: str, name: str, input: bsqlite.OwnedVal }
+struct Call { row: EventRow, id: str, name: str, input: bsqlite.OwnedVal }
 
 struct Result { at: Option<std.time.Timestamp>, is_error: bool, text: bsqlite.OwnedVal }
 
@@ -116,9 +118,9 @@ fn Entry.place(entry: Entry, number: u64) -> Vec<bsqlite.OwnedVal> {
     place(number, entry.line, std.text.from_utf8_lossy(entry.session), entry.at, entry.text("cwd") ?? "")
 }
 
-fn Session.values(session: Session, file: Transcript, number: u64, input_dir: str) -> Vec<bsqlite.OwnedVal> {
+fn Session.values(session: Session, file: Transcript, input_dir: str) -> Vec<bsqlite.OwnedVal> {
     [
-        whole(number)
+        whole(file.number)
         bsqlite.OwnedVal.text(file.path)
         bsqlite.OwnedVal.text(project_folder(input_dir, file.path))
         bsqlite.OwnedVal.bool(file.is_subagent)
@@ -145,10 +147,11 @@ fn Answer.values(answer: Answer, number: u64) -> Vec<bsqlite.OwnedVal> {
     values
 }
 
-fn Rows.see_calls(mut rows: Rows, entry: Entry, number: u64, needs: Needs, mut calls: Vec<Call>, mut results: Map<str, Result>) {
-    each_block(entry.content(), "tool_use") { _, block =>
+priv fn see_calls(file: Transcript, entry: Entry, needs: Needs, mut calls: Vec<Call>, mut results: Map<str, Result>) {
+    each_block(entry.content(), "tool_use") { position, block =>
         let input: bsqlite.OwnedVal = if needs.texts && field_of(block, "input") is .Some(value) { bsqlite.OwnedVal.text(std.text.from_utf8_lossy(raw_json(value))) } else { .Null }
-        calls.push(Call { place: entry.place(number), id: text_of(block, "id") ?? "", name: text_of(block, "name") ?? "", input })
+        let id = text_of(block, "id")
+        calls.push(Call { row: EventRow { event: entry.event(file, id.clone(), position), values: entry.place(file.number) }, id: id ?? "", name: text_of(block, "name") ?? "", input })
     }
     each_block(entry.content(), "tool_result") { _, block =>
         let text: bsqlite.OwnedVal = if needs.texts { bsqlite.OwnedVal.text(result_text(block)) } else { .Null }
@@ -156,7 +159,7 @@ fn Rows.see_calls(mut rows: Rows, entry: Entry, number: u64, needs: Needs, mut c
     }
 }
 
-priv fn rows_in(file: Transcript, number: u64, input_dir: str, filter: Filter, needs: Needs) -> Part<Rows> needs { std.sys.Fs } {
+priv fn rows_in(file: Transcript, input_dir: str, filter: Filter, needs: Needs) -> Part<Rows> needs { std.sys.Fs } {
     let rows = Rows {}
     let faults: Vec<str> = []
     let session = Session {}
@@ -166,24 +169,29 @@ priv fn rows_in(file: Transcript, number: u64, input_dir: str, filter: Filter, n
     file.each(needs.wanted(filter), mut faults) { entry =>
         if needs.sessions { session.see(entry, filter) }
         if needs.answers { answers.see(entry) }
-        if needs.tool_calls && is_same(entry.kind, "user") { rows.see_calls(entry, number, needs, mut calls, mut results) }
+        if needs.tool_calls && is_same(entry.kind, "user") { see_calls(file, entry, needs, mut calls, mut results) }
         if !filter.takes(entry) { return }
-        if needs.tool_calls && is_same(entry.kind, "assistant") { rows.see_calls(entry, number, needs, mut calls, mut results) }
+        if needs.tool_calls && is_same(entry.kind, "assistant") { see_calls(file, entry, needs, mut calls, mut results) }
         if needs.entries {
-            rows.entries.append_move(entry.place(number))
+            rows.entries.append_move(entry.place(file.number))
             rows.entries.append_move([text_or_null(std.text.from_utf8_lossy(entry.kind)), text_or_null(std.text.from_utf8_lossy(entry.subtype))])
         }
         if needs.prompts && prompt_of(entry) is .Some(prompt) {
-            rows.prompts.append_move(entry.place(number))
-            rows.prompts.append_move([text_or_null(prompt.app), bsqlite.OwnedVal.text(prompt.source), bsqlite.OwnedVal.text(prompt.text)])
+            let values = entry.place(file.number)
+            values.append_move([text_or_null(prompt.app), bsqlite.OwnedVal.text(prompt.source), bsqlite.OwnedVal.text(prompt.text)])
+            rows.prompts.push(EventRow { event: entry.event(file, .None, 0), values })
         }
     }
-    if session.is_taken && session.end is .Some(_) { rows.sessions = session.values(file, number, input_dir) }
-    answers.by_id.for_each { id, answer => if filter.takes_answer(answer) { rows.answers.push((id.clone(), answer.values(number))) } }
+    if session.is_taken && session.end is .Some(_) { rows.sessions = session.values(file, input_dir) }
+    answers.by_id.for_each { id, answer =>
+        if !filter.takes_answer(answer) { return }
+        let source = Source { standing: answer.standing, file: file.number, line: answer.line }
+        rows.answers.push(EventRow { event: Event { id: id.clone(), source }, values: answer.values(file.number) })
+    }
     for call in move calls {
         let result = results.lookup(call.id) ?? Result { at: .None, is_error: false, text: .Null }
-        rows.tool_calls.append_move(call.place)
-        rows.tool_calls.append_move([bsqlite.OwnedVal.text(call.name), call.input, result.text, second(result.at), bsqlite.OwnedVal.bool(result.is_error)])
+        call.row.values.append_move([bsqlite.OwnedVal.text(call.name), call.input, result.text, second(result.at), bsqlite.OwnedVal.bool(result.is_error)])
+        rows.tool_calls.push(call.row)
     }
     Part { found: rows, faults }
 }
@@ -198,23 +206,45 @@ priv fn insert(mut db: bsqlite.Database, table: str, columns: u64, values: Vec<b
     }
 }
 
+struct Once { firsts: Firsts = Firsts {}, waiting: Vec<EventRow> = [] }
+
+fn Once.firsts_of(once: Once, move rows: Vec<EventRow>) -> Vec<bsqlite.OwnedVal> {
+    let values: Vec<bsqlite.OwnedVal> = []
+    for row in move rows { if once.firsts.has(row.event) { values.append_move(row.values) } }
+    values
+}
+
+fn Once.add(mut once: Once, move rows: Vec<EventRow>) -> Vec<bsqlite.OwnedVal> {
+    let originals: Vec<EventRow> = []
+    for row in move rows {
+        once.firsts.see(row.event)
+        if row.event.source.standing is .Original { originals.push(row) } else { once.waiting.push(row) }
+    }
+    once.firsts_of(move originals)
+}
+
+fn Once.rest(mut once: Once) -> Vec<bsqlite.OwnedVal> { once.firsts_of(std.mem.take(mut once.waiting)) }
+
 priv fn fill(mut db: bsqlite.Database, files: Vec<Transcript>, input_dir: str, filter: Filter, needs: Needs, mut faults: Vec<str>) needs { std.sys.Fs, std.tasks.Tasks } fails { bsqlite.Error } {
     let _ = db.exec("BEGIN")?
-    let billed: Set<str> = Set.new()
+    let prompts = Once {}
+    let tool_calls = Once {}
+    let answers = Once {}
     let from: u64 = 0
     while from < files.len() {
-        let numbers = [i for i in from..std.num.min(from + FILES_AT_ONCE, files.len())]
-        for rows in joined(std.tasks.par_map_dynamic(numbers, 1) { number => rows_in(files[number], number + 1, input_dir, filter, needs) }, mut faults) {
+        let to = std.num.min(from + FILES_AT_ONCE, files.len())
+        for rows in move joined(std.tasks.par_map_dynamic(files.view_of()[from..to], 1) { file => rows_in(file, input_dir, filter, needs) }, mut faults) {
             insert(mut db, "sessions", 10, rows.sessions)?
             insert(mut db, "entries", 7, rows.entries)?
-            insert(mut db, "prompts", 8, rows.prompts)?
-            insert(mut db, "tool_calls", 10, rows.tool_calls)?
-            let answers: Vec<bsqlite.OwnedVal> = []
-            for (id, values) in rows.answers { if billed.insert(id.clone()) { answers.append_cloned(values) } }
-            insert(mut db, "answers", 12, answers)?
+            insert(mut db, "prompts", 8, prompts.add(rows.prompts))?
+            insert(mut db, "tool_calls", 10, tool_calls.add(rows.tool_calls))?
+            insert(mut db, "answers", 12, answers.add(rows.answers))?
         }
-        from += FILES_AT_ONCE
+        from = to
     }
+    insert(mut db, "prompts", 8, prompts.rest())?
+    insert(mut db, "tool_calls", 10, tool_calls.rest())?
+    insert(mut db, "answers", 12, answers.rest())?
     let _ = db.exec("COMMIT")?
 }
 

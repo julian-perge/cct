@@ -2,12 +2,15 @@ namespace cct
 
 const FIRST_FILES: u64 = 16
 
-struct Row { at: i64, line: u64 = 0, position: u64 = 0, path: str, cells: Vec<std.json.Value> }
+struct Row { at: i64, event: Event, position: u64 = 0, path: str, cells: Vec<std.json.Value> }
 
 struct Newest { most: u64, rows: Vec<Row> = [] }
 
 fn Newest.settle(mut newest: Newest) {
-    newest.rows.sort_by { a, b => b.at.cmp(a.at).then(b.line.cmp(a.line)).then(b.position.cmp(a.position)).then(a.path.cmp(b.path)) }
+    let firsts = Firsts {}
+    for row in newest.rows { firsts.see(row.event) }
+    newest.rows.retain { row => firsts.has(row.event) }
+    newest.rows.sort_by { a, b => b.at.cmp(a.at).then(b.event.source.line.cmp(a.event.source.line)).then(b.position.cmp(a.position)).then(a.path.cmp(b.path)) }
     if newest.most > 0 { newest.rows.truncate(newest.most) }
 }
 

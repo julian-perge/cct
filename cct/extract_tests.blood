@@ -21,7 +21,7 @@ test "each turn tells its prompt, tools, errors and tokens" {
             ("conversations.0.sessions.0.end", "\"2026-11-01T10:06:10.000Z\"")
             ("conversations.0.sessions.0.is_continuation", "false")
             ("conversations.0.sessions.0.turns.0.index", "0")
-            ("conversations.0.sessions.0.turns.0.uuid", "\"u-2026-11-01T10:00:00.000Z\"")
+            ("conversations.0.sessions.0.turns.0.uuid", "\"$ALPHA-2026-11-01T10:00:00.000Z\"")
             ("conversations.0.sessions.0.turns.0.tools", r#"{"Read":1,"Bash":2}"#)
             ("conversations.0.sessions.0.turns.0.errors", r#"["no such folder"]"#)
             ("conversations.0.sessions.0.turns.0.api_calls", "3")
