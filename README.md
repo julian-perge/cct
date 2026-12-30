@@ -27,7 +27,7 @@ aaaaaaaa-1111-4111-8111-111111111111  2026-11-01 10:00  2026-11-01 10:06  13    
 
 The column `app` of `cct prompts` says where a prompt was typed, and `source` says how: `typed`, `queued`, `suggestion_accepted` or `command`. A slash command is listed as its name and text, such as `/review the login page`. A command of the app itself, such as `/compact`, is listed only when it has text. A prompt that was typed while a turn ran has the source `queued`.
 
-`cct prompts` leaves out what an app wrote, and every prompt of a session that another session started, such as `claude -p` in a tool call. A text that an agent types into a terminal or sends through Orca has the same marks as one of yours, so it is in the list.
+`cct prompts` leaves out a `!` line, what an app wrote, and every prompt of a session that another session started as a process, such as `claude -p` in a tool call. A text that an agent types into a terminal or sends through Orca has the same marks as one of yours, so it is in the list.
 
 A line that is not JSON is left out, and named on stderr when the question had to read it. A line that a question does not need is not parsed, so a new kind of entry does not break `cct`.
 

@@ -31,7 +31,7 @@ priv fn command_in(text: str) -> Option<str> {
 }
 
 priv fn queued_in(attachment: std.json.Cursor) -> Option<Sent> {
-    if !is_type(attachment, "queued_command") || text_of(attachment, "commandMode") != .Some("prompt") { return .None }
+    if !is_type(attachment, "queued_command") || text_of(attachment, "commandMode") != .Some("prompt") || is_true(attachment, "textNotTyped") { return .None }
     let author = if field_of(attachment, "origin") is .Some(origin) { text_of(origin, "kind") ?? "" } else { "sdk" }
     .Some(Sent { way: "queued", author: .Some(author), text: std.text.join(texts(field_of(attachment, "prompt")), "\n") })
 }
@@ -39,11 +39,11 @@ priv fn queued_in(attachment: std.json.Cursor) -> Option<Sent> {
 priv fn sent_in(entry: Entry) -> Option<Sent> {
     if field_of(entry.fields, "attachment") is .Some(attachment) { return queued_in(attachment) }
     let is_local = is_same(entry.kind, "system")
-    if !is_local && !is_same(entry.kind, "user") { return .None }
+    if !is_local && !is_same(entry.kind, "user") || is_true(entry.fields, "textNotTyped") { return .None }
     let text = if is_local { entry.text("content") ?? "" } else { std.text.join(texts(entry.content()), "\n") }
     let author = entry.text("turnOrigin")
     if entry.text("promptSource") is .Some(way) { return .Some(Sent { way, author, text }) }
-    if (entry.fields.opt_bool("isMeta") ?? .None) == .Some(true) { return .None }
+    if is_true(entry.fields, "isMeta") { return .None }
     let .Some(command) = command_in(text) else { return .None }
     .Some(Sent { way: "command", author, text: command })
 }
