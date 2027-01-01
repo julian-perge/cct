@@ -37,7 +37,7 @@ Costs are the [list prices of the API](https://platform.claude.com/docs/en/about
 
 ## Build
 
-`cct` is written in [Blood](https://github.com/anomalyco/blood) 0.0.28, which needs Clang 16 or newer. It runs on macOS, Linux and Windows.
+`cct` is written in [Blood](https://github.com/anomalyco/blood) 0.0.29, which needs Clang 16 or newer. It runs on macOS, Linux and Windows.
 
 ```sh
 blood build program.main -o ~/.local/bin/cct
