@@ -13,10 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLOOD_VERSION: 0.0.29
-  # The digest of tools/install/install.sh at v0.0.29 in https://github.com/anomalyco/blood.
+  BLOOD_VERSION: 0.0.30
+  # The digest of tools/install/install.sh at v0.0.30 in https://github.com/anomalyco/blood.
   INSTALLER_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
-  # The digest of tools/install/install.ps1 at v0.0.29 in https://github.com/anomalyco/blood.
+  # The digest of tools/install/install.ps1 at v0.0.30 in https://github.com/anomalyco/blood.
   WINDOWS_INSTALLER_SHA256: 65312de2da87419dd4a60c38e50d41441c3e292e21a97235ced05e5b0eee9c50
 
 jobs:
